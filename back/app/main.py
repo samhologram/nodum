@@ -137,6 +137,10 @@ def create_app() -> FastAPI:
     register_exception_handlers(app)
 
     app.include_router(api_router, prefix="/api/v1")
+    from app.api.v1 import mcp_oauth
+
+    app.include_router(mcp_oauth.discovery)
+    app.include_router(mcp_oauth.router)
 
     # The public API (bearer-key auth, own OpenAPI document) as a mounted
     # sub-app. NB: distinct from the unauthenticated /api/v1/public/...

@@ -2,9 +2,27 @@
 title: MCP — use Nodum from any AI client
 section: Extending
 order: 4
-summary: Nodum is an MCP server. Point Claude Code, Claude Desktop or Cursor at it with a token and the AI can do what you can — notes, links, search, import, export.
-where: Settings → MCP for the token and the copy-paste setup
+summary: Connect an MCP client to Nodum with OAuth or a manual token to work with notes, links, search, imports and exports.
+where: Settings → MCP for the server URL and active connections
 ---
+
+## Sign in with OAuth
+
+Choose **OAuth** under **Settings → MCP → Authentication**. Add your Nodum
+server URL to your MCP client and follow its sign-in prompt. Nodum opens its standard sign-in screen
+and asks you to approve the connection. An approved client can act on your
+vaults through the MCP. Revoke a connection in **Settings → MCP**.
+
+Self-hosters should apply migration `0025` and set `FRONTEND_BASE_URL` to
+the public HTTPS origin. A custom reverse proxy must
+route `/.well-known/oauth-protected-resource*` and
+`/.well-known/oauth-authorization-server/*` to the API as well as `/api/*`.
+OAuth uses the control-plane Redis for client registrations and credentials.
+Use persistent storage for that Redis to preserve connections across restarts.
+
+The selected mode applies to your account. Switching modes pauses the other
+mode’s credentials until you switch back. Public API keys in
+**Settings → API keys** work in either mode.
 
 ## What it is
 
@@ -12,7 +30,7 @@ The [Model Context Protocol](https://modelcontextprotocol.io) is how AI tools ca
 
 The AI chat inside Nodum (see [AI chat](/docs/ai)) is the other direction — Nodum calling a model with your key. MCP is your model calling Nodum.
 
-## Setting it up
+## Set up a manual token
 
 1. Settings → **MCP**. Copy the **server URL** — it is this site's address plus `/api/v1/mcp`.
 2. **Create a token**, named after where it will live. It is shown once; copy it.
@@ -22,7 +40,7 @@ The AI chat inside Nodum (see [AI chat](/docs/ai)) is the other direction — No
 
 A token is a password for one program: it can do anything your account can, so treat it like one. Revoke it on this screen when the machine goes; the client stops working on its next call. Changing or resetting your password revokes every token too — mint new ones afterwards.
 
-## Connecting a client
+## Client configuration with a manual token
 
 **Claude Code** — one command:
 

@@ -24,6 +24,7 @@ GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 
 _STATE_KEY = "oauth_state:{state}"
 _STATE_TTL = 600
+_MCP_STATE_KEY = "google_mcp_request:{state}"
 
 
 def google_enabled() -> bool:
@@ -35,12 +36,14 @@ def _redirect_uri() -> str:
     return f"{get_settings().OAUTH_REDIRECT_BASE_URL.rstrip('/')}/api/v1/auth/google/callback"
 
 
-async def build_start_url() -> str:
+async def build_start_url(mcp_request: str | None = None) -> str:
     """Store a CSRF state and return the Google consent URL."""
     from app.core.redis import redis_control
 
     state = secrets.token_urlsafe(32)
     await redis_control.set(_STATE_KEY.format(state=state), "1", ex=_STATE_TTL)
+    if mcp_request is not None:
+        await redis_control.set(_MCP_STATE_KEY.format(state=state), mcp_request, ex=_STATE_TTL)
     params = httpx.QueryParams(
         client_id=get_settings().GOOGLE_CLIENT_ID,
         redirect_uri=_redirect_uri(),
@@ -50,6 +53,12 @@ async def build_start_url() -> str:
         prompt="select_account",
     )
     return f"{GOOGLE_AUTH_URL}?{params}"
+
+
+async def take_mcp_request(state: str) -> str | None:
+    from app.core.redis import redis_control
+
+    return await redis_control.getdel(_MCP_STATE_KEY.format(state=state)) if state else None
 
 
 async def _exchange_code(code: str) -> str:
@@ -90,9 +99,8 @@ async def handle_google_callback(
     from app.services import auth_service
 
     key = _STATE_KEY.format(state=state)
-    if not state or not await redis_control.get(key):
+    if not state or not await redis_control.getdel(key):
         return ServiceResponse.fail("validation_failed", "Invalid or expired OAuth state.")
-    await redis_control.delete(key)
 
     try:
         access_token = await _exchange_code(code)

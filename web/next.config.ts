@@ -60,6 +60,10 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   rewrites() {
     return Promise.resolve([
+      {
+        source: "/.well-known/:kind(oauth-protected-resource|oauth-authorization-server)/:path*",
+        destination: `${API_PROXY_URL}/.well-known/:kind/:path*`,
+      },
       { source: "/api/:path*", destination: `${API_PROXY_URL}/api/:path*` },
       // IndexNow key file: /<8–128 hex-ish chars>.txt, answered by
       // app/indexnow/[key] only when it matches INDEXNOW_KEY.
@@ -79,6 +83,14 @@ const nextConfig: NextConfig = {
   },
   headers() {
     return Promise.resolve([
+      {
+        source: "/mcp/authorize",
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Cache-Control", value: "no-store" },
+        ],
+      },
       {
         // The llms.txt specification's HTTP-header form of the same signal the
         // root layout emits as a <link>. An agent that issues a HEAD request,

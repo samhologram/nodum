@@ -707,3 +707,208 @@ async def test_a_failed_vault_does_not_block_the_index_queue(
         )
     assert str(indexed) == good_note
     assert keys_used == ["expired-key", "healthy-key"]
+
+
+@pytest.mark.parametrize("auth_method", ["none", "client_secret_post"])
+async def test_oauth_mcp_requires_consent_and_rotates_credentials(
+    client: AsyncClient, account: dict, monkeypatch: pytest.MonkeyPatch, auth_method: str
+) -> None:
+    from hashlib import sha256
+    from urllib.parse import parse_qs, urlsplit
+
+    from app.mcp.oauth import ISSUER_METADATA_PATH, OAUTH_PATH, RESOURCE_METADATA_PATH
+    from app.settings import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "FRONTEND_BASE_URL", "https://nodum.example.test")
+    resource = "https://nodum.example.test/api/v1/mcp"
+
+    async def set_mode(enabled: bool) -> None:
+        response = await client.patch(
+            "/api/v1/mcp-tokens/settings", headers=account["session"], json={"oauth_enabled": enabled}
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["data"]["oauth_enabled"] is enabled
+
+    with monkeypatch.context() as insecure_server:
+        insecure_server.setattr(settings, "FRONTEND_BASE_URL", "http://nodum.example.test")
+        modes = (await client.get("/api/v1/mcp-tokens", headers=account["session"])).json()["data"]
+        assert not modes["oauth_available"]
+        assert (
+            await client.patch("/api/v1/mcp-tokens/settings", headers=account["session"], json={"oauth_enabled": True})
+        ).status_code == 400
+        assert (await client.get(RESOURCE_METADATA_PATH)).status_code == 404
+        assert await call(client, account["mcp"], "list_vaults")
+
+    modes = (await client.get("/api/v1/mcp-tokens", headers=account["session"])).json()["data"]
+    assert not modes["oauth_enabled"] and modes["oauth_available"]
+    assert await call(client, account["mcp"], "list_vaults")
+    assert (await client.patch("/api/v1/mcp-tokens/settings", json={"oauth_enabled": True})).status_code == 401
+    assert (
+        await client.patch("/api/v1/mcp-tokens/settings", headers=account["session"], json={"oauth_enabled": "true"})
+    ).status_code == 422
+
+    other = await _signup(client, "mcp-other-mode")
+    minted = await client.post("/api/v1/mcp-tokens", headers=other, json={"name": "Other account"})
+    assert minted.status_code == 201
+    other_bearer = {**ACCEPT, "Authorization": f"Bearer {minted.json()['data']['token']}"}
+    await set_mode(True)
+    other_vaults = await call(client, other_bearer, "list_vaults")
+    assert [vault["id"] for vault in other_vaults] != [account["vault_id"]]
+
+    refused = await client.post(MCP, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers=account["mcp"])
+    assert refused.status_code == 401
+    assert (
+        f'resource_metadata="https://nodum.example.test{RESOURCE_METADATA_PATH}"' in refused.headers["www-authenticate"]
+    )
+    metadata = (await client.get(RESOURCE_METADATA_PATH)).json()
+    assert metadata["resource"] == resource
+    issuer = (await client.get(ISSUER_METADATA_PATH)).json()
+    assert metadata["authorization_servers"] == [issuer["issuer"]]
+    assert issuer["code_challenge_methods_supported"] == ["S256"]
+
+    legacy_token = await client.post("/api/v1/mcp-tokens", headers=account["session"], json={"name": "Manual"})
+    assert legacy_token.status_code == 403
+    api_key = await client.post(
+        "/api/v1/api-keys", headers=account["session"], json={"name": "API", "scopes": ["read"]}
+    )
+    assert api_key.status_code == 201
+    public = await client.get(
+        "/api/public/v1/vaults", headers={"Authorization": f"Bearer {api_key.json()['data']['token']}"}
+    )
+    assert public.status_code == 200
+
+    metadata = {
+        "client_name": "MCP test client",
+        "redirect_uris": ["https://client.example.test/callback"],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": auth_method,
+    }
+    insecure = await client.post(
+        f"{OAUTH_PATH}/register", json={**metadata, "redirect_uris": ["http://client.example.test/callback"]}
+    )
+    assert insecure.status_code == 400
+    registered = await client.post(f"{OAUTH_PATH}/register", json=metadata)
+    assert registered.status_code == 201, registered.text
+    registration = registered.json()
+    credentials = {"client_id": registration["client_id"]}
+    if auth_method == "client_secret_post":
+        credentials["client_secret"] = registration["client_secret"]
+
+    verifier = "a" * 43
+    challenge = base64.urlsafe_b64encode(sha256(verifier.encode()).digest()).decode().rstrip("=")
+    params = {
+        "client_id": registration["client_id"],
+        "redirect_uri": metadata["redirect_uris"][0],
+        "response_type": "code",
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "scope": "mcp",
+        "state": "test-state",
+        "resource": resource,
+    }
+    unregistered = await client.get(
+        f"{OAUTH_PATH}/authorize",
+        params={**params, "redirect_uri": "https://client.example.test/other"},
+    )
+    assert unregistered.status_code == 400
+    assert "location" not in unregistered.headers
+
+    async def start() -> str:
+        response = await client.get(f"{OAUTH_PATH}/authorize", params=params)
+        assert response.status_code == 302, response.text
+        url = urlsplit(response.headers["location"])
+        assert url.path == "/mcp/authorize"
+        request_id = parse_qs(url.query)["request_id"][0]
+        return f"{OAUTH_PATH}/requests/{request_id}"
+
+    consent = await start()
+    assert (await client.post(consent, json={"decision": "allow"})).status_code == 401
+    declined = await client.post(consent, headers=account["session"], json={"decision": "deny"})
+    assert parse_qs(urlsplit(declined.json()["data"]["redirect_uri"]).query) == {
+        "error": ["access_denied"],
+        "state": ["test-state"],
+    }
+
+    consent = await start()
+    details = await client.get(consent, headers=account["session"])
+    assert details.json()["data"]["redirect_host"] == "client.example.test"
+    assert details.json()["data"]["oauth_enabled"]
+    assert (await client.post(consent, headers=other, json={"decision": "allow"})).status_code == 403
+    approved = await client.post(consent, headers=account["session"], json={"decision": "allow"})
+    callback = urlsplit(approved.json()["data"]["redirect_uri"])
+    assert callback.netloc == "client.example.test"
+    result = parse_qs(callback.query)
+    assert result["state"] == ["test-state"]
+    assert (await client.post(consent, headers=account["session"], json={"decision": "allow"})).status_code == 404
+
+    form = {
+        **credentials,
+        "grant_type": "authorization_code",
+        "redirect_uri": params["redirect_uri"],
+        "code": result["code"][0],
+        "code_verifier": verifier,
+        "resource": resource,
+    }
+    wrong_target = await client.post(f"{OAUTH_PATH}/token", data={**form, "resource": "https://other.example.test/mcp"})
+    assert wrong_target.json()["error"] == "invalid_target"
+    wrong_pkce = await client.post(f"{OAUTH_PATH}/token", data={**form, "code_verifier": "b" * 43})
+    assert wrong_pkce.json()["error"] == "invalid_grant"
+    exchange = await client.post(f"{OAUTH_PATH}/token", data=form)
+    assert exchange.status_code == 200, exchange.text
+    assert exchange.headers["cache-control"] == "no-store"
+    tokens = exchange.json()
+    assert 0 < tokens["expires_in"] <= 900
+    assert (await client.post(f"{OAUTH_PATH}/token", data=form)).json()["error"] == "invalid_grant"
+
+    headers = {**ACCEPT, "Authorization": f"Bearer {tokens['access_token']}"}
+    vaults = await call(client, headers, "list_vaults")
+    assert [vault["id"] for vault in vaults] == [account["vault_id"]]
+    wrong_api = await client.get("/api/public/v1/vaults", headers=headers)
+    assert wrong_api.status_code == 401
+
+    refresh = {
+        **credentials,
+        "grant_type": "refresh_token",
+        "refresh_token": tokens["refresh_token"],
+        "resource": resource,
+    }
+    renewed = await client.post(f"{OAUTH_PATH}/token", data=refresh)
+    assert renewed.status_code == 200, renewed.text
+    assert (await client.post(f"{OAUTH_PATH}/token", data=refresh)).json()["error"] == "invalid_grant"
+    assert (await client.post(MCP, headers=headers)).status_code == 401
+    new_tokens = renewed.json()
+    new_headers = {**ACCEPT, "Authorization": f"Bearer {new_tokens['access_token']}"}
+    assert await call(client, new_headers, "list_vaults") == vaults
+
+    # Switching modes pauses existing credentials without affecting another account.
+    await set_mode(False)
+    assert (await client.post(MCP, headers=new_headers)).status_code == 401
+    assert (
+        await client.post(f"{OAUTH_PATH}/token", data={**refresh, "refresh_token": new_tokens["refresh_token"]})
+    ).json()["error"] == "invalid_grant"
+    assert await call(client, account["mcp"], "list_vaults") == vaults
+    assert await call(client, other_bearer, "list_vaults") == other_vaults
+    assert (await client.get(RESOURCE_METADATA_PATH)).status_code == 200
+    await set_mode(True)
+    assert await call(client, new_headers, "list_vaults") == vaults
+
+    connections = (await client.get("/api/v1/mcp-tokens", headers=account["session"])).json()["data"]
+    assert connections["oauth_enabled"]
+    assert len(connections["tokens"]) == 1
+    grant_id = connections["tokens"][0]["id"]
+    revoked = await client.delete(f"/api/v1/mcp-tokens/{grant_id}", headers=account["session"])
+    assert revoked.status_code == 200
+    assert (await client.post(MCP, headers=new_headers)).status_code == 401
+    assert (
+        await client.post(f"{OAUTH_PATH}/token", data={**refresh, "refresh_token": new_tokens["refresh_token"]})
+    ).json()["error"] == "invalid_grant"
+
+    await set_mode(False)
+    assert await call(client, account["mcp"], "list_vaults") == vaults
+    assert (
+        await client.get(
+            "/api/public/v1/vaults", headers={"Authorization": f"Bearer {api_key.json()['data']['token']}"}
+        )
+    ).status_code == 200

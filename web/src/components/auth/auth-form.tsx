@@ -15,8 +15,15 @@ import { useAuthStore } from "@/lib/stores/auth-store";
 import { ResetStep } from "./reset-step";
 import { VerifyStep } from "./verify-step";
 
-export function AuthForm({ mode }: { mode: "login" | "signup" }) {
+export function AuthForm({
+  mode,
+  mcpRequest,
+}: {
+  mode: "login" | "signup";
+  mcpRequest?: string;
+}) {
   const router = useRouter();
+  const continuation = mcpRequest ? `/mcp/authorize?request_id=${encodeURIComponent(mcpRequest)}` : "/vault";
   const applyTokens = useAuthStore((s) => s.applyTokens);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -56,7 +63,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       } else {
         applyTokens(await authApi.login({ email, password }));
       }
-      router.replace("/vault");
+      router.replace(continuation);
     } catch (err) {
       // An unverified account trying to log in gets the code screen, not a
       // dead end: the address is known, so a new code is one click away.
@@ -99,7 +106,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         ttlMinutes={resetting.ttlMinutes}
         onReset={(pair) => {
           applyTokens(pair);
-          router.replace("/vault");
+          router.replace(continuation);
         }}
         onBack={() => setResetting(null)}
       />
@@ -114,7 +121,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         justSent={awaitingCode.justSent}
         onVerified={(pair) => {
           applyTokens(pair);
-          router.replace("/vault");
+          router.replace(continuation);
         }}
         onBack={() => setAwaitingCode(null)}
       />
@@ -225,7 +232,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
             <span className="h-px flex-1 bg-[var(--mk-line)]" /> or{" "}
             <span className="h-px flex-1 bg-[var(--mk-line)]" />
           </div>
-          <a href="/api/v1/auth/google/start" className="mk-btn mk-btn--ghost w-full">
+          <a href={mcpRequest ? `/api/v1/auth/google/start?mcp_request=${encodeURIComponent(mcpRequest)}` : "/api/v1/auth/google/start"} className="mk-btn mk-btn--ghost w-full">
             <svg viewBox="0 0 24 24" className="size-4" aria-hidden>
               <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1z" />
               <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
@@ -241,14 +248,14 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         {mode === "signup" ? (
           <>
             Already have an account?{" "}
-            <Link className="text-[var(--mk-violet)] underline-offset-4 hover:underline" href="/login">
+            <Link className="text-[var(--mk-violet)] underline-offset-4 hover:underline" href={mcpRequest ? continuation : "/login"}>
               Log in
             </Link>
           </>
         ) : (
           <>
             New to Nodum?{" "}
-            <Link className="text-[var(--mk-violet)] underline-offset-4 hover:underline" href="/signup">
+            <Link className="text-[var(--mk-violet)] underline-offset-4 hover:underline" href={mcpRequest ? `/signup?mcp_request=${encodeURIComponent(mcpRequest)}` : "/signup"}>
               Create an account
             </Link>
           </>

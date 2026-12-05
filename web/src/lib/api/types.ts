@@ -309,10 +309,13 @@ export interface McpToken {
   hint: string;
   created_at: string | null;
   last_used_at: string | null;
+  expires_at?: string;
   revoked_at: string | null;
 }
 
 export interface McpTokenList {
+  oauth_enabled: boolean;
+  oauth_available: boolean;
   tokens: McpToken[];
   /** The URL an MCP client should be pointed at. */
   endpoint: string;

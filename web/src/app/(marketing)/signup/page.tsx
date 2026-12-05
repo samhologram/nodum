@@ -12,10 +12,18 @@ export const metadata: Metadata = pageMetadata({
   keywords: ["free note taking app", "obsidian alternative", "open source notes", "sign up"],
 });
 
-export default function SignupPage() {
+export default async function SignupPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ mcp_request?: string | string[] }>;
+}) {
+  const { mcp_request } = await searchParams;
+  const requestId = typeof mcp_request === "string" && /^[A-Za-z0-9_-]{43}$/.test(mcp_request)
+    ? mcp_request
+    : undefined;
   return (
     <AuthShell>
-      <AuthForm mode="signup" />
+      <AuthForm mode="signup" mcpRequest={requestId} />
     </AuthShell>
   );
 }

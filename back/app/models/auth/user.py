@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Boolean, DateTime, String, Text
+from sqlalchemy import Boolean, DateTime, String, Text, false
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -29,6 +29,7 @@ class User(UUIDMixin, TimestampMixin, Base):
     is_staff: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     # User preferences: theme, editor options, hotkey overrides, etc.
     settings: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    mcp_oauth_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
 
     sessions: Mapped[list["Session"]] = relationship(

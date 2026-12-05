@@ -254,7 +254,7 @@ async def auth_providers() -> dict[str, Any]:
 
 
 @router.get("/google/start")
-async def google_start() -> Any:
+async def google_start(mcp_request: str | None = None) -> Any:
     from fastapi.responses import RedirectResponse
 
     from app.core.custom_exceptions import NotFoundError
@@ -262,7 +262,13 @@ async def google_start() -> Any:
 
     if not oauth_service.google_enabled():
         raise NotFoundError("Google sign-in is not enabled.")
-    return RedirectResponse(await oauth_service.build_start_url(), status_code=307)
+    if mcp_request is None:
+        return RedirectResponse(await oauth_service.build_start_url(), status_code=307)
+    from app.mcp.oauth import REQUEST_ID_RE, oauth_available, provider
+
+    if not oauth_available() or not REQUEST_ID_RE.fullmatch(mcp_request) or not await provider.pending(mcp_request):
+        raise NotFoundError("This MCP authorization request expired.")
+    return RedirectResponse(await oauth_service.build_start_url(mcp_request), status_code=307)
 
 
 @router.get("/google/callback")
@@ -270,14 +276,22 @@ async def google_callback(request: Request, db: SessionDep, code: str = "", stat
     from fastapi.responses import RedirectResponse
 
     from app.services import oauth_service
-    from app.settings import get_settings
 
     base = get_settings().OAUTH_REDIRECT_BASE_URL.rstrip("/")
     result = await oauth_service.handle_google_callback(
         db, code=code, state=state, user_agent=request.headers.get("User-Agent")
     )
-    if not result.success:
-        return RedirectResponse(f"{base}/login?error=oauth", status_code=307)
-    response = RedirectResponse(f"{base}/", status_code=307)
+    mcp_request = await oauth_service.take_mcp_request(state)
+    if mcp_request:
+        from app.mcp.oauth import consent_url
+
+        destination = base + consent_url(mcp_request)
+        if not result.success:
+            return RedirectResponse(f"{destination}&error=oauth", status_code=307)
+    else:
+        if not result.success:
+            return RedirectResponse(f"{base}/login?error=oauth", status_code=307)
+        destination = f"{base}/"
+    response = RedirectResponse(destination, status_code=307)
     set_refresh_cookie(response, result.data.refresh_token)
     return response

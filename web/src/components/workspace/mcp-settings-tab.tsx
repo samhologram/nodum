@@ -97,6 +97,15 @@ export function McpSettingsTab() {
   // The one and only time a token is visible.
   const [fresh, setFresh] = useState<{ token: string; name: string } | null>(null);
 
+  const saveMode = useMutation({
+    mutationFn: mcpApi.setOAuthMode,
+    onSuccess: async () => {
+      setFresh(null);
+      await queryClient.invalidateQueries({ queryKey: ["mcp-tokens"] });
+      toast("MCP authentication setting saved.", "info");
+    },
+    onError: (e) => toastError(e, "Could not save MCP authentication mode."),
+  });
   const create = useMutation({
     mutationFn: () => mcpApi.createToken(name.trim() || "MCP client"),
     onSuccess: (t) => {
@@ -110,12 +119,13 @@ export function McpSettingsTab() {
     mutationFn: (id: string) => mcpApi.revokeToken(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["mcp-tokens"] });
-      toast("Token revoked.", "info");
+      toast(data?.oauth_enabled ? "Connection revoked." : "Token revoked.", "info");
     },
     onError: (e) => toastError(e, "Could not revoke the token."),
   });
 
   const endpoint = data?.endpoint ?? `${typeof window !== "undefined" ? window.location.origin : ""}/api/v1/mcp`;
+  const oauth = data?.oauth_enabled === true;
   const live = (data?.tokens ?? []).filter((t) => !t.revoked_at);
   const shownToken = fresh?.token ?? TOKEN_PLACEHOLDER;
 
@@ -126,15 +136,37 @@ export function McpSettingsTab() {
           MCP — use Nodum from an AI client
         </h3>
         <p className="text-[12px] text-ob-faint">
-          Nodum is an MCP server. Point Claude Code, Claude Desktop, Cursor or any other MCP client at
-          the URL below with a token, and it can do everything you can here — create vaults, write and
-          link notes, colour folders, search, import, export.{" "}
+          {oauth
+            ? "Add the server URL to your MCP client, then sign in and approve access in Nodum."
+            : "Add the server URL and a token to your MCP client."}{" "}
           <a href={`${DOCS_URL}/mcp`} target="_blank" rel="noopener noreferrer" className="text-ob-accent hover:underline">
             Read the guide
           </a>
           .
         </p>
       </div>
+
+      {data && (
+        <div className="space-y-1.5">
+          <Label htmlFor="mcp-auth-mode">Authentication</Label>
+          <select
+            id="mcp-auth-mode"
+            value={oauth ? "oauth" : "token"}
+            disabled={saveMode.isPending}
+            onChange={(event) => saveMode.mutate(event.target.value === "oauth")}
+            className="w-full rounded-md border border-ob-border bg-ob-bg px-2 py-1.5 text-[13px] text-ob-text"
+            aria-describedby="mcp-auth-mode-hint"
+          >
+            <option value="token">Manual MCP token</option>
+            <option value="oauth" disabled={!data.oauth_available}>OAuth — sign in to Nodum</option>
+          </select>
+          <p id="mcp-auth-mode-hint" className="text-[12px] text-ob-faint">
+            {data.oauth_available
+              ? "Applies to this account. Switching modes pauses the other mode’s connections. Public API keys are separate."
+              : "OAuth requires an HTTPS server URL or a loopback development URL."}
+          </p>
+        </div>
+      )}
 
       <div className="space-y-1.5">
         <Label>Server URL</Label>
@@ -147,7 +179,9 @@ export function McpSettingsTab() {
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="mcp-token-name">Tokens</Label>
+        <Label htmlFor={oauth ? undefined : "mcp-token-name"}>{oauth ? "OAuth connections" : "Tokens"}</Label>
+        {!oauth && data && (
+        <>
         <p className="text-[12px] text-ob-faint">
           A token is a password for one client. Name it after where it lives; revoke it here when that
           machine goes.
@@ -163,7 +197,7 @@ export function McpSettingsTab() {
             }}
             className="h-8"
           />
-          <Button size="sm" disabled={create.isPending} onClick={() => create.mutate()}>
+          <Button size="sm" disabled={create.isPending || saveMode.isPending} onClick={() => create.mutate()}>
             <KeyRound className="mr-1 size-3.5" strokeWidth={2} />
             Create token
           </Button>
@@ -186,18 +220,25 @@ export function McpSettingsTab() {
           </div>
         )}
 
+        </>
+        )}
+        {oauth && live.length === 0 && (
+          <p className="text-[12px] text-ob-faint">No active OAuth connections.</p>
+        )}
         {live.length > 0 && (
           <ul className="divide-y divide-ob-border rounded-md border border-ob-border">
             {live.map((t) => (
               <li key={t.id} className="flex items-center gap-2 px-2.5 py-1.5 text-[12px]">
                 <span className="truncate text-ob-text">{t.name}</span>
-                <span className="font-mono text-ob-faint">…{t.hint}</span>
+                {!oauth && <span className="font-mono text-ob-faint">…{t.hint}</span>}
                 <span className="ml-auto shrink-0 text-ob-faint">
-                  {t.last_used_at ? `used ${new Date(t.last_used_at).toLocaleDateString()}` : "never used"}
+                  {oauth && t.expires_at
+                    ? `expires ${new Date(t.expires_at).toLocaleDateString()}`
+                    : t.last_used_at ? `used ${new Date(t.last_used_at).toLocaleDateString()}` : "never used"}
                 </span>
                 <button
                   type="button"
-                  aria-label={`Revoke token ${t.name}`}
+                  aria-label={`Revoke ${oauth ? "connection" : "token"} ${t.name}`}
                   onClick={() => revoke.mutate(t.id)}
                   className="flex size-6 shrink-0 items-center justify-center rounded text-ob-faint hover:text-red-400"
                 >
@@ -209,6 +250,7 @@ export function McpSettingsTab() {
         )}
       </div>
 
+      {!oauth && data && (
       <div className="space-y-2">
         <Label>Connect a client</Label>
         <p className="text-[12px] text-ob-faint">
@@ -236,6 +278,7 @@ export function McpSettingsTab() {
           </div>
         ))}
       </div>
+      )}
     </section>
   );
 }

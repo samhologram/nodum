@@ -99,6 +99,7 @@ Legend: ✅ done · 🔨 in progress · ⬜ todo · 🔮 post-v1
   swipe drawers, tab switcher, drill-down settings, touch canvas/graph
 
 ### 2.7 Platform
+- ✅ Optional MCP OAuth with S256 PKCE and revocable connections
 - ⬜ Auth: email+password signup/login, JWT access (15m) + refresh (7d) rotation,
   logout, sessions table, bcrypt/argon2, rate-limited auth endpoints
 - 🔮 Google OAuth (wire like hourly's oauth_connection model)
@@ -226,11 +227,19 @@ gitleaks clean → pushed to github.com/vorreix/nodum. Released as v1.0.0.
 
 ## 6. Progress Log
 
+- **2026-12-05 (combined deployment build)** — Integrated MCP OAuth with semantic search.
+  The OAuth migration follows the existing semantic-search migrations.
+
 - **2026-12-05 (semantic note search)** — Workspace search and MCP share hybrid
   results when the instance allows the feature and the vault owner enables it.
   Celery indexes passages with the owner's OpenAI credential and delays retries
   per vault. Keyword search remains available when semantic search is disabled
   or unavailable.
+
+
+- **2026-12-05 (MCP OAuth)** — Added optional OAuth authorization for the MCP,
+  reusing Nodum's sign-in form and a branded consent page. The OAuth mode
+  is selected per account in Settings → MCP and leaves scoped public API keys available.
 
 - **2026-10-05: Agentation works at phone widths** (`bug/1.agentation-mobile_maqbool_051020260040`).
   - The dev toolbar had been hidden below 768px because its default corner
