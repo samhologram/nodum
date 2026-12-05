@@ -1,4 +1,4 @@
-"""Search service — full-text search with operators, and the quick switcher.
+"""Note search with text operators, optional vector ranking, and the quick switcher.
 
 Operator syntax (subset of Obsidian's):
     path:foo      — path contains foo (case-insensitive)
@@ -122,9 +122,7 @@ async def search_notes(
     if not text and not operators:
         return ServiceResponse.ok({"query": q, "results": [], "total": 0})
 
-    base = select(Note.id, Note.title, Note.path, Note.folder_id, Note.created_at, Note.updated_at).where(
-        Note.vault_id == vault_id
-    )
+    base = select(Note.id, Note.title, Note.path, Note.created_at, Note.updated_at).where(Note.vault_id == vault_id)
     base = _apply_operators(base, operators, vault_id)
 
     order_map = {

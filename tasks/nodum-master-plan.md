@@ -224,6 +224,8 @@ gitleaks clean → pushed to github.com/vorreix/nodum. Released as v1.0.0.
 
 ## 6. Progress Log
 
+- **2026-12-05 (vector-search cleanup)** — Removed an unused search projection and cleared the local-model prototype artifacts from VMP4.
+
 - **2026-12-05 (vector-search fork)** — Workspace and MCP search use a shared hybrid ranking powered by OpenAI embedding vectors in PostgreSQL. Celery backfills passages and refreshes them after edits. Hosts opt in with `OPENAI_SEMANTIC_SEARCH`; the account or vault must already have a stored OpenAI credential.
 
 - **2026-09-18 (v3.11.0): the `nodum` CLI lands as its own package** (PR #87,
