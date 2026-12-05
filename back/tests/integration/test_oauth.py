@@ -184,3 +184,42 @@ async def test_linking_google_kills_sessions_held_before_the_link(
     assert owner.status_code == 200
     assert owner.json()["data"]["user"]["email"] == email
     client.cookies.clear()
+
+
+async def test_google_sign_in_returns_to_mcp_consent(
+    client: AsyncClient, google_enabled, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.mcp.oauth import OAUTH_PATH
+
+    monkeypatch.setattr(google_enabled, "MCP_OAUTH_ENABLED", True)
+    email = f"oauth-mcp-{uuid.uuid4().hex[:12]}@nodumtest.dev"
+    _mock_google(monkeypatch, sub=f"sub-{email}", email=email)
+    redirect_uri = "https://client.example.test/callback"
+    registered = await client.post(
+        f"{OAUTH_PATH}/register", json={"redirect_uris": [redirect_uri], "token_endpoint_auth_method": "none"}
+    )
+    assert registered.status_code == 201
+    authorize = await client.get(
+        f"{OAUTH_PATH}/authorize",
+        params={
+            "client_id": registered.json()["client_id"],
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "code_challenge": "a" * 43,
+            "code_challenge_method": "S256",
+        },
+    )
+    location = urlparse(authorize.headers["location"])
+    request_id = parse_qs(location.query)["request_id"][0]
+    start = await client.get("/api/v1/auth/google/start", params={"mcp_request": request_id})
+    assert start.status_code == 307
+    google = parse_qs(urlparse(start.headers["location"]).query)
+    assert request_id not in start.headers["location"]
+    callback = await client.get(
+        "/api/v1/auth/google/callback", params={"code": "good-code", "state": google["state"][0]}
+    )
+    assert callback.status_code == 307
+    returned = urlparse(callback.headers["location"])
+    assert returned.path == location.path and returned.query == location.query
+    assert "nodum_refresh=" in callback.headers["set-cookie"]
+    client.cookies.clear()

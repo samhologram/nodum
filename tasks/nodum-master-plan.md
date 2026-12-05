@@ -98,6 +98,7 @@ Legend: ✅ done · 🔨 in progress · ⬜ todo · 🔮 post-v1
   swipe drawers, tab switcher, drill-down settings, touch canvas/graph
 
 ### 2.7 Platform
+- ✅ Optional MCP OAuth with S256 PKCE and revocable connections
 - ⬜ Auth: email+password signup/login, JWT access (15m) + refresh (7d) rotation,
   logout, sessions table, bcrypt/argon2, rate-limited auth endpoints
 - 🔮 Google OAuth (wire like hourly's oauth_connection model)
@@ -224,6 +225,10 @@ gitleaks clean → pushed to github.com/vorreix/nodum. Released as v1.0.0.
 - Never commit `.env` — only `.env.example` with placeholder values + generation commands.
 
 ## 6. Progress Log
+
+- **2026-12-05 (MCP OAuth)** — Added optional OAuth authorization for the MCP,
+  reusing Nodum's sign-in form and a branded consent page. The OAuth mode
+  replaces manual MCP tokens and leaves scoped public API keys available.
 
 - **2026-10-05: Agentation works at phone widths** (`bug/1.agentation-mobile_maqbool_051020260040`).
   - The dev toolbar had been hidden below 768px because its default corner

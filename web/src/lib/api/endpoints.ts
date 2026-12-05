@@ -365,6 +365,10 @@ export const aiApi = {
 // ── MCP tokens ───────────────────────────────────────────────────────────────
 
 export const mcpApi = {
+  oauthRequest: (requestId: string) =>
+    api<{ client_name: string; redirect_host: string }>(`/auth/mcp/requests/${encodeURIComponent(requestId)}`),
+  answerOAuthRequest: (requestId: string, decision: "allow" | "deny") =>
+    apiJson<{ redirect_uri: string }>(`/auth/mcp/requests/${encodeURIComponent(requestId)}`, "POST", { decision }),
   tokens: () => api<McpTokenList>("/mcp-tokens"),
   /** The token is in THIS response only — show it once. */
   createToken: (name: string) => apiJson<McpToken & { token: string }>("/mcp-tokens", "POST", { name }),

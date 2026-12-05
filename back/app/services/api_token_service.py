@@ -59,7 +59,7 @@ def normalize_scopes(scopes: list[str] | None) -> list[str] | None:
 
 
 def _public(token: ApiToken) -> dict[str, Any]:
-    return {
+    data = {
         "id": str(token.id),
         "kind": token.kind,
         "name": token.name,
@@ -69,6 +69,9 @@ def _public(token: ApiToken) -> dict[str, Any]:
         "last_used_at": token.last_used_at.isoformat() if token.last_used_at else None,
         "revoked_at": token.revoked_at.isoformat() if token.revoked_at else None,
     }
+    if token.expires_at is not None:
+        data["expires_at"] = token.expires_at.isoformat()
+    return data
 
 
 async def list_tokens(db: AsyncSession, user_id: UUID, kind: str = "mcp") -> ServiceResponse[list[dict[str, Any]]]:
@@ -83,7 +86,13 @@ async def list_tokens(db: AsyncSession, user_id: UUID, kind: str = "mcp") -> Ser
 
 
 async def create_token(
-    db: AsyncSession, user_id: UUID, *, name: str, kind: str = "mcp", scopes: list[str] | None = None
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    name: str,
+    kind: str = "mcp",
+    scopes: list[str] | None = None,
+    expires_at: datetime | None = None,
 ) -> ServiceResponse[dict[str, Any]]:
     """Mint a token. The plaintext is in the response exactly once."""
     name = (name or "").strip()[:100] or ("API key" if kind == "key" else "MCP client")
@@ -120,6 +129,7 @@ async def create_token(
         token_hash=_hash(plaintext),
         hint=plaintext[-4:],
         scopes=clean_scopes,
+        expires_at=expires_at,
     )
     db.add(row)
     await db.commit()
@@ -181,6 +191,7 @@ async def verify_token(db: AsyncSession, plaintext: str, *, kind: str = "mcp") -
             ApiToken.token_hash == _hash(plaintext),
             ApiToken.kind == kind,
             ApiToken.revoked_at.is_(None),
+            ApiToken.expires_at.is_(None),  # OAuth grants are verified separately.
             User.is_active.is_(True),  # a deactivated account's tokens die with its sessions
         )
     )

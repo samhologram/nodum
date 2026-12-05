@@ -42,7 +42,8 @@
 	# Straight to the API rather than through the Next.js rewrite: one hop
 	# fewer, and it keeps TRUSTED_PROXY_HOPS=1 honest. Same origin either way,
 	# so the httpOnly refresh cookie stays first-party.
-	handle /api/* {
+	@api path /api/* /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/* /.well-known/oauth-authorization-server/*
+	handle @api {
 		reverse_proxy api:8000
 	}
 

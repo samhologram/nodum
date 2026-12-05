@@ -36,6 +36,7 @@ class ApiToken(UUIDMixin, TimestampMixin, Base):
     # implies full access; kind="key" rows always carry at least one scope.
     scopes: Mapped[list[str]] = mapped_column(ARRAY(String(16)), nullable=False, server_default="{}", default=list)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     def __repr__(self) -> str:

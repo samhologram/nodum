@@ -5,10 +5,11 @@ minted here, shown once, listed with a hint, and revoked. The MCP endpoint
 itself is mounted separately (app/mcp) and never touches the session.
 """
 
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 
 from app.dependencies.auth import CurrentUserId
@@ -26,19 +27,31 @@ class TokenCreateRequest(BaseModel):
 @router.get("")
 async def list_tokens(user_id: CurrentUserId, db: SessionDep) -> dict[str, Any]:
     """Your MCP tokens (never the token values) plus the endpoint URL to configure."""
+    settings = get_settings()
     tokens = (await api_token_service.list_tokens(db, user_id)).unwrap()
+    if settings.MCP_OAUTH_ENABLED:
+        now = datetime.now(UTC)
+        tokens = [
+            token
+            for token in tokens
+            if not token["revoked_at"] and token.get("expires_at") and datetime.fromisoformat(token["expires_at"]) > now
+        ]
+    else:
+        tokens = [token for token in tokens if token.get("expires_at") is None]
     # The MCP endpoint lives beside the API on the site's public origin — the
     # one the app itself is served from (FRONTEND_BASE_URL, required in every
     # deployment; in dev it is the Next origin, whose rewrite proxies /api).
     # Not the request's headers: X-Forwarded-Proto is whatever the last hop
     # says, which behind an upstream TLS terminator is "http".
-    origin = get_settings().FRONTEND_BASE_URL.rstrip("/")
-    return {"data": {"tokens": tokens, "endpoint": f"{origin}/api/v1/mcp"}}
+    origin = settings.FRONTEND_BASE_URL.rstrip("/")
+    return {"data": {"tokens": tokens, "endpoint": f"{origin}/api/v1/mcp", "oauth_enabled": settings.MCP_OAUTH_ENABLED}}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_token(body: TokenCreateRequest, user_id: CurrentUserId, db: SessionDep) -> dict[str, Any]:
     """Mint a token. The plaintext is in this response and nowhere else, ever."""
+    if get_settings().MCP_OAUTH_ENABLED:
+        raise HTTPException(status_code=403, detail="This instance requires OAuth for MCP.")
     return {"data": (await api_token_service.create_token(db, user_id, name=body.name)).unwrap()}
 
 

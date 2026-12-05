@@ -31,6 +31,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from app.constants.limits import MCP_MAX_REQUEST_BODY_BYTES
 from app.core.logging import get_logger
 from app.mcp.auth import USER_ID_KEY, BearerTokenGate
+from app.mcp.oauth import MCP_PATH
 
 logger = get_logger("mcp")
 
@@ -107,8 +108,6 @@ from app.mcp import tools  # noqa: E402,F401
 # DNS-rebinding protection is off because a bearer token is required on every
 # request — the attack it guards against (a page on another origin talking to
 # a localhost server that trusts it) has nothing to gain here.
-MCP_PATH = "/api/v1/mcp"
-
 # Registered as a plain Route at MCP_PATH rather than mounted: a Mount serves
 # "/api/v1/mcp/" and answers the exact path with a 307, which MCP clients do
 # not follow. So the inner app is built to match the full path itself.
