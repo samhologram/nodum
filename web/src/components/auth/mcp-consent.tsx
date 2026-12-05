@@ -44,11 +44,19 @@ export function McpConsent({ requestId, signInFailed }: { requestId: string | nu
         This client can read, create, edit and delete notes and vaults you own through the MCP.
         You can revoke its access in Settings → MCP.
       </p>
+      {!consent.data.oauth_enabled && (
+        <p className="mt-4 text-[0.9375rem] text-[var(--mk-muted)]">
+          Enable OAuth in Settings → MCP and then return to this tab.{" "}
+          <a href="/vault" target="_blank" rel="noopener noreferrer" className="underline">
+            Open Nodum
+          </a>
+        </p>
+      )}
       {answer.isError && (
         <p role="alert" className="mt-4 text-[#ff6b81]">Could not complete the request. Reconnect from your MCP client.</p>
       )}
       <div className="mt-8 flex flex-wrap gap-3">
-        <button className="mk-btn mk-btn--primary flex-1" disabled={answer.isPending || answer.isSuccess} onClick={() => answer.mutate("allow")}>
+        <button className="mk-btn mk-btn--primary flex-1" disabled={!consent.data.oauth_enabled || answer.isPending || answer.isSuccess} onClick={() => answer.mutate("allow")}>
           Allow access
         </button>
         <button className="mk-btn mk-btn--ghost flex-1" disabled={answer.isPending || answer.isSuccess} onClick={() => answer.mutate("deny")}>

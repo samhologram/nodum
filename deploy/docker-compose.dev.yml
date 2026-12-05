@@ -32,7 +32,6 @@ services:
       - S3_SECRET_KEY=${MINIO_ROOT_PASSWORD:-minioadmin}
       - BACKEND_BASE_URL=http://localhost:8000
       - FRONTEND_BASE_URL=http://localhost:3000
-      - MCP_OAUTH_ENABLED=${MCP_OAUTH_ENABLED:-false}
       - BACKEND_CORS_ORIGINS=http://localhost:3000
       - SECRET_KEY=${SECRET_KEY:-dev-only-secret}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-dev-only-jwt-secret}

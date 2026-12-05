@@ -14,6 +14,7 @@ from mcp.shared.auth import ProtectedResourceMetadata
 from pydantic import AnyHttpUrl, BaseModel, StringConstraints
 
 from app.dependencies.auth import CurrentUserId
+from app.dependencies.db import SessionDep
 from app.mcp.oauth import (
     ISSUER_METADATA_PATH,
     MCP_SCOPE,
@@ -21,14 +22,15 @@ from app.mcp.oauth import (
     RESOURCE_METADATA_PATH,
     TOKEN_AUTH_METHODS,
     issuer_url,
+    oauth_available,
     provider,
     resource_url,
 )
-from app.settings import get_settings
+from app.services import api_token_service
 
 
 def _require_oauth() -> None:
-    if not get_settings().MCP_OAUTH_ENABLED:
+    if not oauth_available():
         raise HTTPException(status_code=404, detail="MCP OAuth is disabled.")
 
 
@@ -115,29 +117,39 @@ async def revoke(request: Request) -> Response:
         client = await _authenticator.authenticate_request(request)
     except AuthenticationError:
         return JSONResponse({"error": "invalid_client"}, status_code=401, headers=_no_store)
-    access = await provider.load_access_token(value)
+    access = await provider.load_access_token(value, require_oauth_mode=False)
     if access is not None and access.client_id == client.client_id:
         await provider.revoke_token(access)
-    elif refresh := await provider.load_refresh_token(client, value):
+    elif refresh := await provider.load_refresh_token(client, value, require_oauth_mode=False):
         await provider.revoke_token(refresh)
     return Response(headers=_no_store)
 
 
 @router.get("/requests/{request_id}")
-async def get_consent(request_id: RequestId, user_id: CurrentUserId) -> Response:
+async def get_consent(request_id: RequestId, user_id: CurrentUserId, db: SessionDep) -> Response:
     pending = await provider.pending(request_id)
     if pending is None:
         raise HTTPException(
             status_code=404, detail="This authorization request expired. Reconnect from your MCP client."
         )
     return JSONResponse(
-        {"data": {"client_name": pending.client_name, "redirect_host": pending.params.redirect_uri.host}},
+        {
+            "data": {
+                "client_name": pending.client_name,
+                "redirect_host": pending.params.redirect_uri.host,
+                "oauth_enabled": await api_token_service.mcp_oauth_mode(db, user_id),
+            }
+        },
         headers=_no_store,
     )
 
 
 @router.post("/requests/{request_id}")
-async def complete_consent(request_id: RequestId, body: ConsentDecision, user_id: CurrentUserId) -> Response:
+async def complete_consent(
+    request_id: RequestId, body: ConsentDecision, user_id: CurrentUserId, db: SessionDep
+) -> Response:
+    if body.decision == "allow" and not await api_token_service.mcp_oauth_mode(db, user_id):
+        raise HTTPException(status_code=403, detail="Enable OAuth in Settings > MCP before approving access.")
     redirect = await provider.complete(request_id, user_id, allow=body.decision == "allow")
     if redirect is None:
         raise HTTPException(

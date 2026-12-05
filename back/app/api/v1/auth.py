@@ -264,13 +264,9 @@ async def google_start(mcp_request: str | None = None) -> Any:
         raise NotFoundError("Google sign-in is not enabled.")
     if mcp_request is None:
         return RedirectResponse(await oauth_service.build_start_url(), status_code=307)
-    from app.mcp.oauth import REQUEST_ID_RE, provider
+    from app.mcp.oauth import REQUEST_ID_RE, oauth_available, provider
 
-    if (
-        not get_settings().MCP_OAUTH_ENABLED
-        or not REQUEST_ID_RE.fullmatch(mcp_request)
-        or not await provider.pending(mcp_request)
-    ):
+    if not oauth_available() or not REQUEST_ID_RE.fullmatch(mcp_request) or not await provider.pending(mcp_request):
         raise NotFoundError("This MCP authorization request expired.")
     return RedirectResponse(await oauth_service.build_start_url(mcp_request), status_code=307)
 
@@ -285,7 +281,7 @@ async def google_callback(request: Request, db: SessionDep, code: str = "", stat
     result = await oauth_service.handle_google_callback(
         db, code=code, state=state, user_agent=request.headers.get("User-Agent")
     )
-    mcp_request = await oauth_service.take_mcp_request(state) if get_settings().MCP_OAUTH_ENABLED else None
+    mcp_request = await oauth_service.take_mcp_request(state)
     if mcp_request:
         from app.mcp.oauth import consent_url
 

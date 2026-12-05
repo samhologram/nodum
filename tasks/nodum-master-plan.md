@@ -228,7 +228,7 @@ gitleaks clean → pushed to github.com/vorreix/nodum. Released as v1.0.0.
 
 - **2026-12-05 (MCP OAuth)** — Added optional OAuth authorization for the MCP,
   reusing Nodum's sign-in form and a branded consent page. The OAuth mode
-  replaces manual MCP tokens and leaves scoped public API keys available.
+  is selected per account in Settings → MCP and leaves scoped public API keys available.
 
 - **2026-10-05: Agentation works at phone widths** (`bug/1.agentation-mobile_maqbool_051020260040`).
   - The dev toolbar had been hidden below 768px because its default corner

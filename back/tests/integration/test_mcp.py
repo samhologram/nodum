@@ -556,9 +556,41 @@ async def test_oauth_mcp_requires_consent_and_rotates_credentials(
     from app.settings import get_settings
 
     settings = get_settings()
-    monkeypatch.setattr(settings, "MCP_OAUTH_ENABLED", True)
     monkeypatch.setattr(settings, "FRONTEND_BASE_URL", "https://nodum.example.test")
     resource = "https://nodum.example.test/api/v1/mcp"
+
+    async def set_mode(enabled: bool) -> None:
+        response = await client.patch(
+            "/api/v1/mcp-tokens/settings", headers=account["session"], json={"oauth_enabled": enabled}
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["data"]["oauth_enabled"] is enabled
+
+    with monkeypatch.context() as insecure_server:
+        insecure_server.setattr(settings, "FRONTEND_BASE_URL", "http://nodum.example.test")
+        modes = (await client.get("/api/v1/mcp-tokens", headers=account["session"])).json()["data"]
+        assert not modes["oauth_available"]
+        assert (
+            await client.patch("/api/v1/mcp-tokens/settings", headers=account["session"], json={"oauth_enabled": True})
+        ).status_code == 400
+        assert (await client.get(RESOURCE_METADATA_PATH)).status_code == 404
+        assert await call(client, account["mcp"], "list_vaults")
+
+    modes = (await client.get("/api/v1/mcp-tokens", headers=account["session"])).json()["data"]
+    assert not modes["oauth_enabled"] and modes["oauth_available"]
+    assert await call(client, account["mcp"], "list_vaults")
+    assert (await client.patch("/api/v1/mcp-tokens/settings", json={"oauth_enabled": True})).status_code == 401
+    assert (
+        await client.patch("/api/v1/mcp-tokens/settings", headers=account["session"], json={"oauth_enabled": "true"})
+    ).status_code == 422
+
+    other = await _signup(client, "mcp-other-mode")
+    minted = await client.post("/api/v1/mcp-tokens", headers=other, json={"name": "Other account"})
+    assert minted.status_code == 201
+    other_bearer = {**ACCEPT, "Authorization": f"Bearer {minted.json()['data']['token']}"}
+    await set_mode(True)
+    other_vaults = await call(client, other_bearer, "list_vaults")
+    assert [vault["id"] for vault in other_vaults] != [account["vault_id"]]
 
     refused = await client.post(MCP, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers=account["mcp"])
     assert refused.status_code == 401
@@ -638,6 +670,8 @@ async def test_oauth_mcp_requires_consent_and_rotates_credentials(
     consent = await start()
     details = await client.get(consent, headers=account["session"])
     assert details.json()["data"]["redirect_host"] == "client.example.test"
+    assert details.json()["data"]["oauth_enabled"]
+    assert (await client.post(consent, headers=other, json={"decision": "allow"})).status_code == 403
     approved = await client.post(consent, headers=account["session"], json={"decision": "allow"})
     callback = urlsplit(approved.json()["data"]["redirect_uri"])
     assert callback.netloc == "client.example.test"
@@ -684,6 +718,18 @@ async def test_oauth_mcp_requires_consent_and_rotates_credentials(
     new_headers = {**ACCEPT, "Authorization": f"Bearer {new_tokens['access_token']}"}
     assert await call(client, new_headers, "list_vaults") == vaults
 
+    # Switching modes pauses existing credentials without affecting another account.
+    await set_mode(False)
+    assert (await client.post(MCP, headers=new_headers)).status_code == 401
+    assert (
+        await client.post(f"{OAUTH_PATH}/token", data={**refresh, "refresh_token": new_tokens["refresh_token"]})
+    ).json()["error"] == "invalid_grant"
+    assert await call(client, account["mcp"], "list_vaults") == vaults
+    assert await call(client, other_bearer, "list_vaults") == other_vaults
+    assert (await client.get(RESOURCE_METADATA_PATH)).status_code == 200
+    await set_mode(True)
+    assert await call(client, new_headers, "list_vaults") == vaults
+
     connections = (await client.get("/api/v1/mcp-tokens", headers=account["session"])).json()["data"]
     assert connections["oauth_enabled"]
     assert len(connections["tokens"]) == 1
@@ -695,7 +741,10 @@ async def test_oauth_mcp_requires_consent_and_rotates_credentials(
         await client.post(f"{OAUTH_PATH}/token", data={**refresh, "refresh_token": new_tokens["refresh_token"]})
     ).json()["error"] == "invalid_grant"
 
-    # Mode changes affect the MCP, not the public API.
-    monkeypatch.setattr(settings, "MCP_OAUTH_ENABLED", False)
-    assert (await client.get(RESOURCE_METADATA_PATH)).status_code == 404
+    await set_mode(False)
     assert await call(client, account["mcp"], "list_vaults") == vaults
+    assert (
+        await client.get(
+            "/api/public/v1/vaults", headers={"Authorization": f"Bearer {api_key.json()['data']['token']}"}
+        )
+    ).status_code == 200

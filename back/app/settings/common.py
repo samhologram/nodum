@@ -185,7 +185,6 @@ class CommonSettings(BaseSettings):
 
     # ── URLs & CORS ───────────────────────────────────────────────────────────
     BACKEND_BASE_URL: str = "http://localhost:8000"
-    MCP_OAUTH_ENABLED: bool = False
     FRONTEND_BASE_URL: str = "http://localhost:3000"
     BACKEND_CORS_ORIGINS: Annotated[list[str] | str, BeforeValidator(parse_cors)] = "http://localhost:3000"
 

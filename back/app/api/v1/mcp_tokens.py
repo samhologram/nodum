@@ -10,10 +10,11 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from app.dependencies.auth import CurrentUserId
 from app.dependencies.db import SessionDep
+from app.mcp.oauth import oauth_available
 from app.services import api_token_service
 from app.settings import get_settings
 
@@ -24,12 +25,27 @@ class TokenCreateRequest(BaseModel):
     name: str = Field(default="", max_length=100)
 
 
+class McpModeRequest(BaseModel):
+    oauth_enabled: StrictBool
+
+
+@router.patch("/settings")
+async def update_mode(body: McpModeRequest, user_id: CurrentUserId, db: SessionDep) -> dict[str, Any]:
+    if body.oauth_enabled and not oauth_available():
+        raise HTTPException(
+            status_code=400, detail="MCP OAuth requires a public HTTPS origin or a loopback development origin."
+        )
+    updated = (await api_token_service.set_mcp_oauth_mode(db, user_id, body.oauth_enabled)).unwrap()
+    return {"data": {"oauth_enabled": updated}}
+
+
 @router.get("")
 async def list_tokens(user_id: CurrentUserId, db: SessionDep) -> dict[str, Any]:
     """Your MCP tokens (never the token values) plus the endpoint URL to configure."""
     settings = get_settings()
     tokens = (await api_token_service.list_tokens(db, user_id)).unwrap()
-    if settings.MCP_OAUTH_ENABLED:
+    enabled = await api_token_service.mcp_oauth_mode(db, user_id)
+    if enabled:
         now = datetime.now(UTC)
         tokens = [
             token
@@ -44,14 +60,19 @@ async def list_tokens(user_id: CurrentUserId, db: SessionDep) -> dict[str, Any]:
     # Not the request's headers: X-Forwarded-Proto is whatever the last hop
     # says, which behind an upstream TLS terminator is "http".
     origin = settings.FRONTEND_BASE_URL.rstrip("/")
-    return {"data": {"tokens": tokens, "endpoint": f"{origin}/api/v1/mcp", "oauth_enabled": settings.MCP_OAUTH_ENABLED}}
+    return {
+        "data": {
+            "tokens": tokens,
+            "endpoint": f"{origin}/api/v1/mcp",
+            "oauth_enabled": enabled,
+            "oauth_available": oauth_available(),
+        }
+    }
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_token(body: TokenCreateRequest, user_id: CurrentUserId, db: SessionDep) -> dict[str, Any]:
     """Mint a token. The plaintext is in this response and nowhere else, ever."""
-    if get_settings().MCP_OAUTH_ENABLED:
-        raise HTTPException(status_code=403, detail="This instance requires OAuth for MCP.")
     return {"data": (await api_token_service.create_token(db, user_id, name=body.name)).unwrap()}
 
 

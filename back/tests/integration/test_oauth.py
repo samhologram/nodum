@@ -191,7 +191,6 @@ async def test_google_sign_in_returns_to_mcp_consent(
 ) -> None:
     from app.mcp.oauth import OAUTH_PATH
 
-    monkeypatch.setattr(google_enabled, "MCP_OAUTH_ENABLED", True)
     email = f"oauth-mcp-{uuid.uuid4().hex[:12]}@nodumtest.dev"
     _mock_google(monkeypatch, sub=f"sub-{email}", email=email)
     redirect_uri = "https://client.example.test/callback"

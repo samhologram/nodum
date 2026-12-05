@@ -249,7 +249,6 @@ services:
       # users to the API origin after a successful login.
       OAUTH_REDIRECT_BASE_URL: ${FRONTEND_BASE_URL:?set in your env file}
       FRONTEND_BASE_URL: ${FRONTEND_BASE_URL:?set in your env file}
-      MCP_OAUTH_ENABLED: ${MCP_OAUTH_ENABLED:-false}
       BACKEND_CORS_ORIGINS: ${BACKEND_CORS_ORIGINS:?set in your env file}
       # BACKEND_BASE_URL is deliberately not passed: the setting exists but
       # nothing in the application reads it, and requiring it only ever blocked

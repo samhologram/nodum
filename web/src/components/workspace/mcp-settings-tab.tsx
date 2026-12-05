@@ -97,6 +97,15 @@ export function McpSettingsTab() {
   // The one and only time a token is visible.
   const [fresh, setFresh] = useState<{ token: string; name: string } | null>(null);
 
+  const saveMode = useMutation({
+    mutationFn: mcpApi.setOAuthMode,
+    onSuccess: async () => {
+      setFresh(null);
+      await queryClient.invalidateQueries({ queryKey: ["mcp-tokens"] });
+      toast("MCP authentication setting saved.", "info");
+    },
+    onError: (e) => toastError(e, "Could not save MCP authentication mode."),
+  });
   const create = useMutation({
     mutationFn: () => mcpApi.createToken(name.trim() || "MCP client"),
     onSuccess: (t) => {
@@ -137,6 +146,28 @@ export function McpSettingsTab() {
         </p>
       </div>
 
+      {data && (
+        <div className="space-y-1.5">
+          <Label htmlFor="mcp-auth-mode">Authentication</Label>
+          <select
+            id="mcp-auth-mode"
+            value={oauth ? "oauth" : "token"}
+            disabled={saveMode.isPending}
+            onChange={(event) => saveMode.mutate(event.target.value === "oauth")}
+            className="w-full rounded-md border border-ob-border bg-ob-bg px-2 py-1.5 text-[13px] text-ob-text"
+            aria-describedby="mcp-auth-mode-hint"
+          >
+            <option value="token">Manual MCP token</option>
+            <option value="oauth" disabled={!data.oauth_available}>OAuth — sign in to Nodum</option>
+          </select>
+          <p id="mcp-auth-mode-hint" className="text-[12px] text-ob-faint">
+            {data.oauth_available
+              ? "Applies to this account. Switching modes pauses the other mode’s connections. Public API keys are separate."
+              : "OAuth requires an HTTPS server URL or a loopback development URL."}
+          </p>
+        </div>
+      )}
+
       <div className="space-y-1.5">
         <Label>Server URL</Label>
         <div className="flex items-center gap-1.5">
@@ -166,7 +197,7 @@ export function McpSettingsTab() {
             }}
             className="h-8"
           />
-          <Button size="sm" disabled={create.isPending} onClick={() => create.mutate()}>
+          <Button size="sm" disabled={create.isPending || saveMode.isPending} onClick={() => create.mutate()}>
             <KeyRound className="mr-1 size-3.5" strokeWidth={2} />
             Create token
           </Button>

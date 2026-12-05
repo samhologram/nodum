@@ -366,10 +366,12 @@ export const aiApi = {
 
 export const mcpApi = {
   oauthRequest: (requestId: string) =>
-    api<{ client_name: string; redirect_host: string }>(`/auth/mcp/requests/${encodeURIComponent(requestId)}`),
+    api<{ client_name: string; redirect_host: string; oauth_enabled: boolean }>(`/auth/mcp/requests/${encodeURIComponent(requestId)}`),
   answerOAuthRequest: (requestId: string, decision: "allow" | "deny") =>
     apiJson<{ redirect_uri: string }>(`/auth/mcp/requests/${encodeURIComponent(requestId)}`, "POST", { decision }),
   tokens: () => api<McpTokenList>("/mcp-tokens"),
+  setOAuthMode: (enabled: boolean) =>
+    apiJson<{ oauth_enabled: boolean }>("/mcp-tokens/settings", "PATCH", { oauth_enabled: enabled }),
   /** The token is in THIS response only — show it once. */
   createToken: (name: string) => apiJson<McpToken & { token: string }>("/mcp-tokens", "POST", { name }),
   revokeToken: (id: string) => apiJson<McpToken>(`/mcp-tokens/${id}`, "DELETE"),

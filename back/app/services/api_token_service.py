@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.scopes import API_SCOPES, SCOPE_ORDER
@@ -74,6 +74,23 @@ def _public(token: ApiToken) -> dict[str, Any]:
     return data
 
 
+async def mcp_oauth_mode(db: AsyncSession, user_id: UUID) -> bool:
+    return bool(await db.scalar(select(User.mcp_oauth_enabled).where(User.id == user_id, User.is_active.is_(True))))
+
+
+async def set_mcp_oauth_mode(db: AsyncSession, user_id: UUID, enabled: bool) -> ServiceResponse[bool]:
+    updated = await db.scalar(
+        update(User)
+        .where(User.id == user_id, User.is_active.is_(True))
+        .values(mcp_oauth_enabled=enabled)
+        .returning(User.mcp_oauth_enabled)
+    )
+    if updated is None:
+        return ServiceResponse.fail("not_found", "This account is unavailable.")
+    await db.commit()
+    return ServiceResponse.ok(updated)
+
+
 async def list_tokens(db: AsyncSession, user_id: UUID, kind: str = "mcp") -> ServiceResponse[list[dict[str, Any]]]:
     rows = (
         await db.execute(
@@ -103,21 +120,22 @@ async def create_token(
             allowed = ", ".join(SCOPE_ORDER)
             return ServiceResponse.fail("validation_failed", f"Pick at least one scope from: {allowed}.")
         clean_scopes = normalized
+    if kind == "mcp":
+        oauth_enabled = await db.scalar(
+            select(User.mcp_oauth_enabled).where(User.id == user_id, User.is_active.is_(True)).with_for_update()
+        )
+        if oauth_enabled is None or oauth_enabled != (expires_at is not None):
+            return ServiceResponse.fail("forbidden", "This MCP credential type is disabled for your account.")
     # Count and insert in one serialised step per user, or parallel creates
     # all see the same count and the cap is exceeded.
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:u))"), {"u": f"api_tokens:{user_id}"})
     live = (
-        (
-            await db.execute(
-                select(ApiToken).where(
-                    ApiToken.user_id == user_id, ApiToken.kind == kind, ApiToken.revoked_at.is_(None)
-                )
-            )
-        )
-        .scalars()
-        .all()
+        select(func.count())
+        .select_from(ApiToken)
+        .where(ApiToken.user_id == user_id, ApiToken.kind == kind, ApiToken.revoked_at.is_(None))
     )
-    if len(live) >= MAX_TOKENS_PER_USER:
+    live = live.where(ApiToken.expires_at.is_(None) if expires_at is None else ApiToken.expires_at > func.now())
+    if (await db.scalar(live) or 0) >= MAX_TOKENS_PER_USER:
         return ServiceResponse.fail(
             "validation_failed", f"You already have {MAX_TOKENS_PER_USER} active tokens — revoke one first."
         )
@@ -184,7 +202,7 @@ async def verify_token(db: AsyncSession, plaintext: str, *, kind: str = "mcp") -
     most once a minute — a chatty client should not turn every call into a write."""
     if not plaintext or not plaintext.startswith(f"nodum_{kind}_"):
         return None
-    row = await db.scalar(
+    query = (
         select(ApiToken)
         .join(User, User.id == ApiToken.user_id)
         .where(
@@ -195,6 +213,9 @@ async def verify_token(db: AsyncSession, plaintext: str, *, kind: str = "mcp") -
             User.is_active.is_(True),  # a deactivated account's tokens die with its sessions
         )
     )
+    if kind == "mcp":
+        query = query.where(User.mcp_oauth_enabled.is_(False))
+    row = await db.scalar(query)
     if row is None:
         return None
     now = datetime.now(UTC)

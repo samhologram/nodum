@@ -313,6 +313,7 @@ export interface McpToken {
 
 export interface McpTokenList {
   oauth_enabled: boolean;
+  oauth_available: boolean;
   tokens: McpToken[];
   /** The URL an MCP client should be pointed at. */
   endpoint: string;

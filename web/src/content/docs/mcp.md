@@ -8,20 +8,21 @@ where: Settings → MCP for the server URL and active connections
 
 ## Sign in with OAuth
 
-When the server has enabled MCP OAuth, add your Nodum server URL to your MCP
-client and follow its sign-in prompt. Nodum opens its standard sign-in screen
+Choose **OAuth** under **Settings → MCP → Authentication**. Add your Nodum
+server URL to your MCP client and follow its sign-in prompt. Nodum opens its standard sign-in screen
 and asks you to approve the connection. An approved client can act on your
 vaults through the MCP. Revoke a connection in **Settings → MCP**.
 
-Self-hosters can set `MCP_OAUTH_ENABLED=true` and apply migration `0025`.
-Set `FRONTEND_BASE_URL` to the public HTTPS origin. A custom reverse proxy must
+Self-hosters should apply migration `0025` and set `FRONTEND_BASE_URL` to
+the public HTTPS origin. A custom reverse proxy must
 route `/.well-known/oauth-protected-resource*` and
 `/.well-known/oauth-authorization-server/*` to the API as well as `/api/*`.
 OAuth uses the control-plane Redis for client registrations and credentials.
 Use persistent storage for that Redis to preserve connections across restarts.
 
-OAuth replaces manual MCP tokens while enabled. The scoped keys in
-**Settings → API keys** continue to authenticate public API calls.
+The selected mode applies to your account. Switching modes pauses the other
+mode’s credentials until you switch back. Public API keys in
+**Settings → API keys** work in either mode.
 
 ## What it is
 

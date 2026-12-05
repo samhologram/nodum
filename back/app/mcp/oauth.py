@@ -34,11 +34,30 @@ RESOURCE_METADATA_PATH = f"/.well-known/oauth-protected-resource{MCP_PATH}"
 ISSUER_METADATA_PATH = f"/.well-known/oauth-authorization-server{OAUTH_PATH}"
 CONSENT_PATH = "/mcp/authorize"
 MCP_SCOPE = "mcp"
+OAUTH_TOKEN_PREFIX = "nodum_mcp_oauth_"
 TOKEN_AUTH_METHODS = ["none", "client_secret_post"]
 REQUEST_ID_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 _ACCESS_TTL = 900
 _GRANT_TTL = 90 * 24 * 60 * 60
 _CLIENT_TTL = 365 * 24 * 60 * 60
+
+
+def oauth_available() -> bool:
+    try:
+        origin = urlsplit(get_settings().FRONTEND_BASE_URL)
+        return bool(
+            origin.hostname
+            and (
+                origin.scheme == "https"
+                or (origin.scheme == "http" and origin.hostname in {"localhost", "127.0.0.1", "::1"})
+            )
+            and origin.path in ("", "/")
+            and origin.username is None
+            and not origin.query
+            and not origin.fragment
+        )
+    except ValueError:
+        return False
 
 
 def issuer_url() -> str:
@@ -98,24 +117,25 @@ class OAuthRefresh(RefreshToken):
     access_key: str
 
 
-async def _active(grant: OAuthGrant) -> bool:
+async def _active(grant: OAuthGrant, *, require_oauth_mode: bool) -> bool:
     if grant.resource != resource_url() or grant.expires_at <= time():
         return False
+    query = (
+        select(ApiToken.id)
+        .join(User, User.id == ApiToken.user_id)
+        .where(
+            ApiToken.id == grant.id,
+            ApiToken.user_id == grant.user_id,
+            ApiToken.kind == "mcp",
+            ApiToken.revoked_at.is_(None),
+            ApiToken.expires_at > func.now(),
+            User.is_active.is_(True),
+        )
+    )
+    if require_oauth_mode:
+        query = query.where(User.mcp_oauth_enabled.is_(True))
     async with async_session_factory() as db:
-        return (
-            await db.scalar(
-                select(ApiToken.id)
-                .join(User, User.id == ApiToken.user_id)
-                .where(
-                    ApiToken.id == grant.id,
-                    ApiToken.user_id == grant.user_id,
-                    ApiToken.kind == "mcp",
-                    ApiToken.revoked_at.is_(None),
-                    ApiToken.expires_at > func.now(),
-                    User.is_active.is_(True),
-                )
-            )
-        ) is not None
+        return await db.scalar(query) is not None
 
 
 class NodumOAuth:
@@ -234,7 +254,7 @@ class NodumOAuth:
         remaining = grant.expires_at - int(time())
         if remaining < 1:
             raise TokenError("invalid_grant", "The connection has expired.")
-        access = f"nodum_mcp_oauth_{secrets.token_urlsafe(32)}"
+        access = f"{OAUTH_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
         refresh = secrets.token_urlsafe(32)
         access_ttl = min(remaining, _ACCESS_TTL)
         access_key = _key("access", access)
@@ -250,14 +270,14 @@ class NodumOAuth:
             await pipe.execute()
         return OAuthToken(access_token=access, refresh_token=refresh, expires_in=access_ttl, scope=MCP_SCOPE)
 
-    async def load_access_token(self, token: str) -> OAuthAccess | None:
-        if not token.startswith("nodum_mcp_oauth_"):
+    async def load_access_token(self, token: str, *, require_oauth_mode: bool = True) -> OAuthAccess | None:
+        if not token.startswith(OAUTH_TOKEN_PREFIX):
             return None
         raw = await redis_control.get(_key("access", token))
         if not raw:
             return None
         grant = OAuthGrant.model_validate_json(raw)
-        if not await _active(grant):
+        if not await _active(grant, require_oauth_mode=require_oauth_mode):
             return None
         return OAuthAccess(
             token=token,
@@ -268,13 +288,15 @@ class NodumOAuth:
             grant=grant,
         )
 
-    async def load_refresh_token(self, client: OAuthClientInformationFull, refresh_token: str) -> OAuthRefresh | None:
+    async def load_refresh_token(
+        self, client: OAuthClientInformationFull, refresh_token: str, *, require_oauth_mode: bool = True
+    ) -> OAuthRefresh | None:
         raw = await redis_control.get(_key("refresh", refresh_token))
         if not raw:
             return None
         stored = StoredRefresh.model_validate_json(raw)
         grant = stored.grant
-        if grant.client_id != client.client_id or not await _active(grant):
+        if grant.client_id != client.client_id or not await _active(grant, require_oauth_mode=require_oauth_mode):
             return None
         return OAuthRefresh(
             token=refresh_token,
