@@ -72,6 +72,7 @@ Legend: ✅ done · 🔨 in progress · ⬜ todo · 🔮 post-v1
 - ⬜ Tags: inline `#tag` + frontmatter `tags:`, nested tags (`#a/b`), tag pane with counts, click → search
 - ⬜ Properties: YAML frontmatter parsed & editable via UI (text, list, number, checkbox, date, links)
 - ⬜ Full-text search: Postgres FTS (tsvector + GIN), operators `path:`, `file:`, `tag:`, `line:`, quoted phrases
+- ✅ Fork: semantic note search in the workspace and MCP with OpenAI embeddings
 - ⬜ Quick switcher (Cmd+O): fuzzy note-title jump; creates note if no match
 - ⬜ Command palette (Cmd+P): every app command searchable
 - ⬜ Bookmarks (star notes/searches/graphs)
@@ -222,6 +223,8 @@ gitleaks clean → pushed to github.com/vorreix/nodum. Released as v1.0.0.
 - Never commit `.env` — only `.env.example` with placeholder values + generation commands.
 
 ## 6. Progress Log
+
+- **2026-12-05 (vector-search fork)** — Workspace and MCP search use a shared hybrid ranking powered by OpenAI embedding vectors in PostgreSQL. Celery backfills passages and refreshes them after edits. Hosts opt in with `OPENAI_SEMANTIC_SEARCH`; the account or vault must already have a stored OpenAI credential.
 
 - **2026-09-18 (v3.11.0): the `nodum` CLI lands as its own package** (PR #87,
   by @ziuus, over five review rounds). `cli/` joins `back/` and `web/` as a

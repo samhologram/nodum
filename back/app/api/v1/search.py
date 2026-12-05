@@ -22,9 +22,11 @@ async def search(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
-    """Full-text search with operators (path:, file:, tag:, created:, updated:, "phrases", -exclusions)."""
+    """Note search with operators (path:, file:, tag:, created:, updated:, "phrases", -exclusions)."""
     data = (
-        await search_service.search_notes(db, vault_id, user_id, q=q, sort=sort, limit=limit, offset=offset)
+        await search_service.search_notes(
+            db, vault_id, user_id, q=q, sort=sort, limit=limit, offset=offset, semantic=True
+        )
     ).unwrap()
     return {"data": data}
 

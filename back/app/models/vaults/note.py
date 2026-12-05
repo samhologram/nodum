@@ -76,3 +76,14 @@ class Note(UUIDMixin, TimestampMixin, Base):
 
     def __repr__(self) -> str:
         return f"<Note {self.path}>"
+
+
+class NoteSearchPassage(Base):
+    """An embedded passage used by workspace and MCP search."""
+
+    __tablename__ = "note_search_passages"
+
+    note_id: Mapped[UUID] = mapped_column(ForeignKey("notes.id", ondelete="CASCADE"), primary_key=True)
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    passage: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[list[float]] = mapped_column(Vector(384))

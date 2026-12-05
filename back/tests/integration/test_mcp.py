@@ -543,3 +543,51 @@ async def test_each_call_is_an_event_stream_and_a_long_import_reports_progress(
         headers={**h, "Accept": "application/json"},
     )
     assert plain.status_code == 406
+
+
+async def test_semantic_search_is_shared_and_invalidated(
+    client: AsyncClient, account: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core.db import async_session_factory
+    from app.services import search_service, semantic_search_service
+    from app.settings import get_settings
+
+    async def embed(_client, api_key, inputs):
+        assert api_key == "sk-test-semantic"
+        return [[1.0] + [0.0] * 383 for _ in inputs]
+
+    monkeypatch.setattr(get_settings(), "OPENAI_SEMANTIC_SEARCH", True)
+    monkeypatch.setattr(get_settings(), "AI_ENCRYPTION_KEY", "test-semantic-encryption-key")
+    monkeypatch.setattr(semantic_search_service, "openai_embeddings", embed)
+    monkeypatch.setattr(search_service, "openai_embeddings", embed)
+
+    base = f"/api/v1/vaults/{account['vault_id']}"
+    auth = account["session"]
+    credentials = await client.put(
+        "/api/v1/ai/credentials", headers=auth, json={"provider": "openai", "api_key": "sk-test-semantic"}
+    )
+    assert credentials.status_code == 200
+    created = await client.post(
+        f"{base}/notes", headers=auth, json={"title": "Transport collectif", "content": "Prendre le train."}
+    )
+    assert created.status_code == 201
+    note_id = created.json()["data"]["id"]
+    async with async_session_factory() as db:
+        assert await semantic_search_service.index_pending(db, limit=1) == 1
+
+    query = "commute"
+    rest = await client.get(f"{base}/search", headers=auth, params={"q": query})
+    assert rest.status_code == 200
+    assert [item["id"] for item in rest.json()["data"]["results"]] == [note_id]
+    mcp = await call(client, account["mcp"], "search_notes", vault_id=account["vault_id"], query=query)
+    assert [(item["id"], item["snippet"]) for item in mcp] == [(note_id, "Prendre le train.")]
+
+    filtered = await client.get(f"{base}/search", headers=auth, params={"q": f"{query} file:absent"})
+    assert filtered.json()["data"]["results"] == []
+    exact = await client.get(f"{base}/search", headers=auth, params={"q": f'"{query}"'})
+    assert exact.json()["data"]["results"] == []
+
+    updated = await client.put(f"{base}/notes/{note_id}/content", headers=auth, json={"content": "Autre contenu."})
+    assert updated.status_code == 200
+    rest = await client.get(f"{base}/search", headers=auth, params={"q": query})
+    assert rest.json()["data"]["results"] == []

@@ -15,6 +15,7 @@ celery_app = Celery(
         "app.tasks.maintenance",
         "app.tasks.community",
         "app.tasks.provider_sync",
+        "app.tasks.semantic_search",
     ],
 )
 
@@ -46,3 +47,10 @@ celery_app.conf.update(
         },
     },
 )
+
+if settings.OPENAI_SEMANTIC_SEARCH:
+    celery_app.conf.beat_schedule["index-note-search"] = {
+        "task": "tasks.index_note_search",
+        "schedule": 30.0,
+        "options": {"expires": 30},
+    }

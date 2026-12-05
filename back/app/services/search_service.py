@@ -18,13 +18,22 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, func, literal, or_, select
+import httpx
+from sqlalchemy import Select, case, func, literal, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import get_logger
 from app.models.tags import NoteTag, Tag
 from app.models.vaults import Note, NoteAlias
+from app.models.vaults.note import NoteSearchPassage
+from app.services.embedding_service import openai_embeddings
+from app.services.semantic_search_service import openai_key
 from app.services.service_response import ServiceResponse
 from app.services.vault_service import get_owned_vault
+from app.settings import get_settings
+
+logger = get_logger("search")
+_EXPLICIT_TEXT_QUERY = re.compile(r'"|(?:^|\s)-\S|\bOR\b')
 
 _OPERATOR_RE = re.compile(r'(?P<op>path|file|tag|created|updated):(?P<val>"[^"]+"|\S+)')
 
@@ -99,8 +108,9 @@ async def search_notes(
     sort: str = "relevance",
     limit: int = 20,
     offset: int = 0,
+    semantic: bool = False,
 ) -> ServiceResponse[dict[str, Any]]:
-    """Ranked full-text search with highlighted snippets.
+    """Rank notes with highlighted or semantic passage snippets.
 
     ``sort``: relevance (default; falls back to updated when no text query),
     updated, created, title.
@@ -123,9 +133,19 @@ async def search_notes(
         "title": (Note.title.asc(),),
     }
 
+    vector = None
+    if semantic and text and not _EXPLICIT_TEXT_QUERY.search(text) and get_settings().OPENAI_SEMANTIC_SEARCH:
+        key = await openai_key(db, user_id, vault_id)
+        if key:
+            try:
+                async with httpx.AsyncClient(timeout=3) as client:
+                    (vector,) = await openai_embeddings(client, key, [text[:500]])
+            except (httpx.HTTPError, KeyError, TypeError, ValueError):
+                logger.warning("semantic_query_fell_back_to_fulltext")
+
     if text:
         tsquery = func.websearch_to_tsquery("english", text)
-        base = base.where(Note.content_tsv.op("@@")(tsquery))
+        matches_text = Note.content_tsv.op("@@")(tsquery)
         rank = func.ts_rank_cd(Note.content_tsv, tsquery)
         headline = func.ts_headline(
             "english",
@@ -133,6 +153,23 @@ async def search_notes(
             tsquery,
             "StartSel=<mark>, StopSel=</mark>, MaxWords=30, MinWords=10, MaxFragments=2",
         )
+        if vector is None:
+            base = base.where(matches_text)
+        else:
+            # shortcut: exact cosine scan within the vault; revisit for substantially larger vaults.
+            distance = NoteSearchPassage.embedding.cosine_distance(vector)
+            best = (
+                select((1 - distance).label("score"), NoteSearchPassage.passage)
+                .where(NoteSearchPassage.note_id == Note.id)
+                .order_by(distance, NoteSearchPassage.position)
+                .limit(1)
+                .lateral()
+            )
+            base = base.outerjoin(best, true()).where(or_(matches_text, best.c.score >= 0.40))
+            headline = case((matches_text, headline), else_=best.c.passage)
+            rank = func.coalesce(best.c.score, 0.40) + case(
+                (matches_text, 0.08 + func.least(rank, 1.0) * 0.02), else_=0.0
+            )
         ordering = order_map.get(sort, (rank.desc(), Note.updated_at.desc()))
         stmt = base.add_columns(rank.label("rank"), headline.label("snippet")).order_by(*ordering)
     else:
@@ -144,7 +181,7 @@ async def search_notes(
 
     # Window count gives the true total for pagination without a second query.
     stmt = stmt.add_columns(func.count().over().label("total_count"))
-    rows = (await db.execute(stmt.limit(limit).offset(offset))).all()
+    rows = (await db.execute(stmt.order_by(Note.id).limit(limit).offset(offset))).all()
 
     results = [
         {
