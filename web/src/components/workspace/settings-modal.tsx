@@ -200,6 +200,16 @@ export function SettingsModal({ vaultId, open, onOpenChange }: SettingsModalProp
     onError: (e) => toastError(e, "Could not update collaboration."),
   });
 
+  const saveSemanticSearch = useMutation({
+    mutationFn: (enabled: boolean) =>
+      vaultApi.update(vaultId, { semantic_search_enabled: enabled }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["vaults"] });
+      toast("Search setting saved.", "info");
+    },
+    onError: (e) => toastError(e, "Could not save search setting."),
+  });
+
   // Files & links vault-level prefs — immediate patch saves
   const saveVaultPatch = useMutation({
     mutationFn: (patch: Record<string, unknown>) => vaultApi.update(vaultId, { settings: patch }),
@@ -730,6 +740,19 @@ export function SettingsModal({ vaultId, open, onOpenChange }: SettingsModalProp
             {tab === "Vault" && (
               <section className="space-y-6">
                 <VaultsSection vaultId={vaultId} />
+                {vault && (vault.semantic_search_available || vault.semantic_search_enabled) && (
+                  <SettingToggle
+                    label="Semantic search"
+                    hint={
+                      vault.semantic_search_available
+                        ? "Sends this vault’s note titles, passages and search queries to OpenAI using your OpenAI key. Keyword search is available when this is off."
+                        : "This server has disabled semantic search. Keyword search is active."
+                    }
+                    checked={vault.semantic_search_enabled}
+                    disabled={saveSemanticSearch.isPending}
+                    onChange={(enabled) => saveSemanticSearch.mutate(enabled)}
+                  />
+                )}
                 <div className="space-y-3">
                 <h3 className="text-[11px] font-medium tracking-wide text-ob-faint uppercase">
                   Daily notes
@@ -972,11 +995,13 @@ function SettingToggle({
   label,
   hint,
   checked,
+  disabled,
   onChange,
 }: {
   label: string;
   hint: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: (value: boolean) => void;
 }) {
   return (
@@ -989,6 +1014,7 @@ function SettingToggle({
         type="checkbox"
         aria-label={label}
         checked={checked}
+        disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
         className="accent-[var(--ob-interactive-accent)]"
       />

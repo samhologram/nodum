@@ -1,4 +1,4 @@
-"""Search service — full-text search with operators, and the quick switcher.
+"""Note search with text operators, optional vector ranking, and the quick switcher.
 
 Operator syntax (subset of Obsidian's):
     path:foo      — path contains foo (case-insensitive)
@@ -18,13 +18,25 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, func, literal, or_, select
+import httpx
+from sqlalchemy import Select, case, func, literal, or_, select, true
+from sqlalchemy import text as sql_text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants.limits import SEMANTIC_SEARCH_TIMEOUT_MS
+from app.core.logging import get_logger
 from app.models.tags import NoteTag, Tag
 from app.models.vaults import Note, NoteAlias
+from app.models.vaults.note import NoteSearchPassage
+from app.services.embedding_service import openai_embeddings
+from app.services.semantic_search_service import openai_key
 from app.services.service_response import ServiceResponse
 from app.services.vault_service import get_owned_vault
+from app.settings import get_settings
+
+logger = get_logger("search")
+_EXPLICIT_TEXT_QUERY = re.compile(r'"|(?:^|\s)-\S|\bOR\b')
 
 _OPERATOR_RE = re.compile(r'(?P<op>path|file|tag|created|updated):(?P<val>"[^"]+"|\S+)')
 
@@ -99,22 +111,22 @@ async def search_notes(
     sort: str = "relevance",
     limit: int = 20,
     offset: int = 0,
+    semantic: bool = False,
 ) -> ServiceResponse[dict[str, Any]]:
-    """Ranked full-text search with highlighted snippets.
+    """Rank notes with highlighted or semantic passage snippets.
 
     ``sort``: relevance (default; falls back to updated when no text query),
     updated, created, title.
     """
-    if await get_owned_vault(db, vault_id, user_id) is None:
+    vault = await get_owned_vault(db, vault_id, user_id)
+    if vault is None:
         return ServiceResponse.fail("not_found", "Vault not found.")
 
     text, operators = parse_query(q)
     if not text and not operators:
         return ServiceResponse.ok({"query": q, "results": [], "total": 0})
 
-    base = select(Note.id, Note.title, Note.path, Note.folder_id, Note.created_at, Note.updated_at).where(
-        Note.vault_id == vault_id
-    )
+    base = select(Note.id, Note.title, Note.path, Note.created_at, Note.updated_at).where(Note.vault_id == vault_id)
     base = _apply_operators(base, operators, vault_id)
 
     order_map = {
@@ -123,9 +135,26 @@ async def search_notes(
         "title": (Note.title.asc(),),
     }
 
+    vector = None
+    if (
+        semantic
+        and vault.semantic_search_enabled
+        and text
+        and not _EXPLICIT_TEXT_QUERY.search(text)
+        and get_settings().OPENAI_SEMANTIC_SEARCH
+    ):
+        key = await openai_key(db, user_id, vault_id)
+        if key:
+            try:
+                async with httpx.AsyncClient(timeout=3) as client:
+                    (vector,) = await openai_embeddings(client, key, [text[:500]])
+            except (httpx.HTTPError, KeyError, TypeError, ValueError):
+                logger.warning("semantic_query_fell_back_to_fulltext")
+
+    semantic_stmt = None
     if text:
         tsquery = func.websearch_to_tsquery("english", text)
-        base = base.where(Note.content_tsv.op("@@")(tsquery))
+        matches_text = Note.content_tsv.op("@@")(tsquery)
         rank = func.ts_rank_cd(Note.content_tsv, tsquery)
         headline = func.ts_headline(
             "english",
@@ -134,7 +163,28 @@ async def search_notes(
             "StartSel=<mark>, StopSel=</mark>, MaxWords=30, MinWords=10, MaxFragments=2",
         )
         ordering = order_map.get(sort, (rank.desc(), Note.updated_at.desc()))
-        stmt = base.add_columns(rank.label("rank"), headline.label("snippet")).order_by(*ordering)
+        stmt = base.where(matches_text).add_columns(rank.label("rank"), headline.label("snippet")).order_by(*ordering)
+        if vector is not None:
+            # shortcut: exact cosine scan within the vault; revisit for substantially larger vaults.
+            distance = NoteSearchPassage.embedding.cosine_distance(vector)
+            best = (
+                select((1 - distance).label("score"), NoteSearchPassage.passage)
+                .where(NoteSearchPassage.note_id == Note.id)
+                .order_by(distance, NoteSearchPassage.position)
+                .limit(1)
+                .lateral()
+            )
+            hybrid_snippet = case((matches_text, headline), else_=best.c.passage)
+            hybrid_rank = func.coalesce(best.c.score, 0.40) + case(
+                (matches_text, 0.08 + func.least(rank, 1.0) * 0.02), else_=0.0
+            )
+            ordering = order_map.get(sort, (hybrid_rank.desc(), Note.updated_at.desc()))
+            semantic_stmt = (
+                base.outerjoin(best, true())
+                .where(or_(matches_text, best.c.score >= 0.40))
+                .add_columns(hybrid_rank.label("rank"), hybrid_snippet.label("snippet"))
+                .order_by(*ordering)
+            )
     else:
         ordering = order_map.get(sort, (Note.updated_at.desc(),))
         stmt = base.add_columns(
@@ -142,9 +192,21 @@ async def search_notes(
             func.left(Note.content, 200).label("snippet"),
         ).order_by(*ordering)
 
-    # Window count gives the true total for pagination without a second query.
-    stmt = stmt.add_columns(func.count().over().label("total_count"))
-    rows = (await db.execute(stmt.limit(limit).offset(offset))).all()
+    def paginate(query: Select) -> Select:
+        return query.add_columns(func.count().over().label("total_count")).order_by(Note.id).limit(limit).offset(offset)
+
+    rows = None
+    if semantic_stmt is not None:
+        try:
+            async with db.begin_nested():
+                await db.execute(sql_text(f"SET LOCAL statement_timeout = {SEMANTIC_SEARCH_TIMEOUT_MS}"))
+                rows = (await db.execute(paginate(semantic_stmt))).all()
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "57014":
+                raise
+            logger.warning("semantic_scan_timed_out")
+    if rows is None:
+        rows = (await db.execute(paginate(stmt))).all()
 
     results = [
         {

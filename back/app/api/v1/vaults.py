@@ -58,11 +58,17 @@ async def update_vault(
 ) -> dict[str, Any]:
     if body.name is not None:
         vault = (await vault_service.rename_vault(db, vault_id, user_id, name=body.name)).unwrap()
-    if body.settings is not None:
+    if body.settings is not None or body.semantic_search_enabled is not None:
         vault = (
-            await vault_service.update_vault_settings(db, vault_id, user_id, settings_patch=body.settings)
+            await vault_service.update_vault_settings(
+                db,
+                vault_id,
+                user_id,
+                settings_patch=body.settings or {},
+                semantic_search_enabled=body.semantic_search_enabled,
+            )
         ).unwrap()
-    if body.name is None and body.settings is None:
+    if body.name is None and body.settings is None and body.semantic_search_enabled is None:
         vault = (await vault_service.list_vaults(db, user_id)).unwrap()
         vault = next((v for v in vault if v.id == vault_id), None)
         if vault is None:

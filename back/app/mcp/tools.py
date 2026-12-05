@@ -270,14 +270,21 @@ async def list_notes(
 async def search_notes(
     ctx: Context,
     vault_id: VaultId,
-    query: Annotated[str, Field(description="Words to search for. Operators: path:Folder file:Name tag:#name")],
+    query: Annotated[
+        str,
+        Field(description="Use keywords or a natural-language question. Operators: path:Folder file:Name tag:#name"),
+    ],
     limit: Annotated[int, Field(ge=1, le=50)] = 10,
 ) -> list[dict[str, Any]]:
-    """Full-text search across the vault, ranked, with a snippet per hit."""
+    """Search vault notes, with a snippet per hit. Use a natural-language question
+    for semantic matches when enabled, or keywords for full-text search.
+    """
     user_id = user_id_from(ctx)
     async with async_session_factory() as db:
         data = unwrap(
-            await search_service.search_notes(db, as_uuid(vault_id, "vault_id"), user_id, q=query, limit=limit)
+            await search_service.search_notes(
+                db, as_uuid(vault_id, "vault_id"), user_id, q=query, limit=limit, semantic=True
+            )
         )
         return [
             {"id": r["id"], "title": r["title"], "path": r["path"], "snippet": r.get("snippet", "")}

@@ -41,6 +41,7 @@ x-hardening: &hardening
 x-backend-env: &backend-env
   ENVIRONMENT: ${NODUM_ENVIRONMENT:?compose.sh exports this}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  OPENAI_SEMANTIC_SEARCH: ${OPENAI_SEMANTIC_SEARCH:-false}
   POSTGRES_SERVER: postgres
   POSTGRES_PORT: "5432"
   POSTGRES_USER: ${POSTGRES_USER:?set in your env file}

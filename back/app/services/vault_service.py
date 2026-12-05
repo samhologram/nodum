@@ -77,12 +77,21 @@ async def rename_vault(db: AsyncSession, vault_id: UUID, user_id: UUID, *, name:
 
 
 async def update_vault_settings(
-    db: AsyncSession, vault_id: UUID, user_id: UUID, *, settings_patch: dict[str, Any]
+    db: AsyncSession,
+    vault_id: UUID,
+    user_id: UUID,
+    *,
+    settings_patch: dict[str, Any],
+    semantic_search_enabled: bool | None = None,
 ) -> ServiceResponse[Vault]:
     vault = await get_owned_vault(db, vault_id, user_id)
     if vault is None:
         return ServiceResponse.fail("not_found", "Vault not found.")
-    vault.settings = {**vault.settings, **settings_patch}
+    if settings_patch:
+        vault.settings = {**vault.settings, **settings_patch}
+    if semantic_search_enabled is not None and semantic_search_enabled != vault.semantic_search_enabled:
+        vault.semantic_search_enabled = semantic_search_enabled
+        vault.semantic_index_retry_at = None
     await db.commit()
     await db.refresh(vault)
     return ServiceResponse.ok(vault)

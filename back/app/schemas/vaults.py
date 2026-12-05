@@ -4,9 +4,10 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from app.constants.limits import MAX_NOTE_SIZE_BYTES, MAX_TITLE_LENGTH
+from app.settings import get_settings
 
 # ── Vaults ───────────────────────────────────────────────────────────────────
 
@@ -18,6 +19,7 @@ class VaultCreateRequest(BaseModel):
 class VaultUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=MAX_TITLE_LENGTH)
     settings: dict[str, Any] | None = None
+    semantic_search_enabled: StrictBool | None = None
 
 
 class VaultOut(BaseModel):
@@ -26,6 +28,8 @@ class VaultOut(BaseModel):
     id: UUID
     name: str
     settings: dict[str, Any]
+    semantic_search_enabled: bool
+    semantic_search_available: bool = Field(default_factory=lambda: get_settings().OPENAI_SEMANTIC_SEARCH)
     created_at: datetime
     updated_at: datetime
 

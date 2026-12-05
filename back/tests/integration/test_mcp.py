@@ -543,3 +543,167 @@ async def test_each_call_is_an_event_stream_and_a_long_import_reports_progress(
         headers={**h, "Accept": "application/json"},
     )
     assert plain.status_code == 406
+
+
+async def test_semantic_search_is_opt_in_shared_and_invalidated(
+    client: AsyncClient, account: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+    from sqlalchemy import text as sql_text
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.core.db import async_session_factory
+    from app.services import search_service, semantic_search_service
+    from app.settings import get_settings
+
+    calls = []
+
+    async def embed(_client, api_key, inputs):
+        assert api_key == "sk-test-semantic"
+        calls.extend(inputs)
+        return [[1.0] + [0.0] * 383 for _ in inputs]
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "OPENAI_SEMANTIC_SEARCH", True)
+    monkeypatch.setattr(settings, "AI_ENCRYPTION_KEY", "test-semantic-encryption-key")
+    monkeypatch.setattr(semantic_search_service, "openai_embeddings", embed)
+    monkeypatch.setattr(search_service, "openai_embeddings", embed)
+
+    base = f"/api/v1/vaults/{account['vault_id']}"
+    auth = account["session"]
+    credentials = await client.put(
+        "/api/v1/ai/credentials", headers=auth, json={"provider": "openai", "api_key": "sk-test-semantic"}
+    )
+    assert credentials.status_code == 200
+    created = await client.post(
+        f"{base}/notes", headers=auth, json={"title": "Transport collectif", "content": "Prendre le train."}
+    )
+    assert created.status_code == 201
+    note_id = created.json()["data"]["id"]
+
+    async def set_enabled(enabled: bool) -> dict:
+        response = await client.patch(base, headers=auth, json={"semantic_search_enabled": enabled})
+        assert response.status_code == 200
+        assert response.json()["data"]["semantic_search_enabled"] is enabled
+        return response.json()["data"]
+
+    async def rest_ids(query: str) -> list[str]:
+        response = await client.get(f"{base}/search", headers=auth, params={"q": query})
+        assert response.status_code == 200
+        return [result["id"] for result in response.json()["data"]["results"]]
+
+    async def mcp_results(query: str) -> list[dict]:
+        return await call(client, account["mcp"], "search_notes", vault_id=account["vault_id"], query=query)
+
+    # Imported or otherwise generic settings cannot opt the vault in.
+    patch = await client.patch(base, headers=auth, json={"settings": {"semantic_search_enabled": True}})
+    assert patch.status_code == 200
+    assert patch.json()["data"]["semantic_search_enabled"] is False
+
+    # A stored key and an administrator flag are insufficient without vault opt-in.
+    assert await rest_ids("train") == [note_id]
+    assert [item["id"] for item in await mcp_results("train")] == [note_id]
+    async with async_session_factory() as db:
+        assert await semantic_search_service.index_pending(db, limit=1) == 0
+    assert calls == []
+
+    assert (await set_enabled(True))["semantic_search_available"]
+    monkeypatch.setattr(settings, "OPENAI_SEMANTIC_SEARCH", False)
+    assert await rest_ids("train") == [note_id]
+    assert [item["id"] for item in await mcp_results("train")] == [note_id]
+    async with async_session_factory() as db:
+        assert await semantic_search_service.index_pending(db, limit=1) == 0
+    assert calls == []
+
+    monkeypatch.setattr(settings, "OPENAI_SEMANTIC_SEARCH", True)
+    async with async_session_factory() as db:
+        assert await semantic_search_service.index_pending(db, limit=1) == 1
+    assert calls == ["Transport collectif\nPrendre le train."]
+    assert await rest_ids("commute") == [note_id]
+    assert [(item["id"], item["snippet"]) for item in await mcp_results("commute")] == [(note_id, "Prendre le train.")]
+    assert await rest_ids("commute file:absent") == []
+    assert await rest_ids('"commute"') == []
+
+    async def openai_unavailable(*_args):
+        raise httpx.ConnectError("Provider unavailable")
+
+    with monkeypatch.context() as unavailable:
+        unavailable.setattr(search_service, "openai_embeddings", openai_unavailable)
+        assert await rest_ids("train") == [note_id]
+
+    execute = AsyncSession.execute
+
+    async def slower_scan(db, statement, *args, **kwargs):
+        if "JOIN LATERAL" in str(statement):
+            await execute(db, sql_text("SELECT pg_sleep(0.05)"))
+        return await execute(db, statement, *args, **kwargs)
+
+    with monkeypatch.context() as slow_scan:
+        slow_scan.setattr(AsyncSession, "execute", slower_scan)
+        slow_scan.setattr(search_service, "SEMANTIC_SEARCH_TIMEOUT_MS", 10)
+        assert await rest_ids("commute") == []
+        assert await rest_ids("train") == [note_id]
+
+    # The off switch ignores even vectors that were already stored.
+    await set_enabled(False)
+    calls.clear()
+    assert await rest_ids("commute") == []
+    assert [item["id"] for item in await mcp_results("train")] == [note_id]
+    assert calls == []
+
+    await set_enabled(True)
+    updated = await client.put(f"{base}/notes/{note_id}/content", headers=auth, json={"content": "Autre contenu."})
+    assert updated.status_code == 200
+    assert await rest_ids("commute") == []
+    await set_enabled(False)
+
+
+async def test_a_failed_vault_does_not_block_the_index_queue(
+    client: AsyncClient, account: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+    from sqlalchemy import select
+
+    from app.core.db import async_session_factory
+    from app.models.vaults.note import NoteSearchPassage
+    from app.services import semantic_search_service
+    from app.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "OPENAI_SEMANTIC_SEARCH", True)
+    monkeypatch.setattr(get_settings(), "AI_ENCRYPTION_KEY", "test-semantic-encryption-key")
+    auth = account["session"]
+    other = await client.post("/api/v1/vaults", headers=auth, json={"name": "Other search vault"})
+    assert other.status_code == 201
+    first_vault, failing_vault = account["vault_id"], other.json()["data"]["id"]
+    good_note = None
+    for vault_id, key in ((first_vault, "healthy-key"), (failing_vault, "expired-key")):
+        credentials = await client.put(
+            "/api/v1/ai/credentials", headers=auth, json={"provider": "openai", "api_key": key, "vault_id": vault_id}
+        )
+        assert credentials.status_code == 200
+        base = f"/api/v1/vaults/{vault_id}"
+        enabled = await client.patch(base, headers=auth, json={"semantic_search_enabled": True})
+        assert enabled.status_code == 200
+        note = await client.post(f"{base}/notes", headers=auth, json={"title": key, "content": "Some note text"})
+        assert note.status_code == 201
+        if vault_id == first_vault:
+            good_note = note.json()["data"]["id"]
+
+    keys_used = []
+
+    async def embed(_client, key, inputs):
+        keys_used.append(key)
+        if key == "expired-key":
+            request = httpx.Request("POST", "https://api.openai.com/v1/embeddings")
+            raise httpx.HTTPStatusError("Expired key", request=request, response=httpx.Response(401))
+        return [[1.0] + [0.0] * 383 for _ in inputs]
+
+    monkeypatch.setattr(semantic_search_service, "openai_embeddings", embed)
+    async with async_session_factory() as db:
+        assert await semantic_search_service.index_pending(db, limit=1) == 0
+        assert await semantic_search_service.index_pending(db, limit=1) == 1
+        indexed = await db.scalar(
+            select(NoteSearchPassage.note_id).where(NoteSearchPassage.note_id == uuid.UUID(good_note))
+        )
+    assert str(indexed) == good_note
+    assert keys_used == ["expired-key", "healthy-key"]

@@ -29,6 +29,15 @@ Operators narrow it:
 
 They combine: `tag:#book path:Books stoicism`.
 
+## Semantic search
+
+On a server that supports semantic search, open **Settings → Vault** and enable
+it for the current vault. Configure an OpenAI key under **Settings → AI**. Nodum
+sends note titles, passages, and search queries to OpenAI for embedding. The
+interface and MCP can then find notes by meaning as well as by keyword.
+Try a question in natural language. Keyword search remains available when
+semantic search is off or unavailable.
+
 ## From the editor
 
 Select a word in a note, right-click → *Search for “…”* — the sidebar opens with that search run.
