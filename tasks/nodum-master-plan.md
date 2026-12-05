@@ -72,6 +72,7 @@ Legend: ✅ done · 🔨 in progress · ⬜ todo · 🔮 post-v1
 - ⬜ Tags: inline `#tag` + frontmatter `tags:`, nested tags (`#a/b`), tag pane with counts, click → search
 - ⬜ Properties: YAML frontmatter parsed & editable via UI (text, list, number, checkbox, date, links)
 - ⬜ Full-text search: Postgres FTS (tsvector + GIN), operators `path:`, `file:`, `tag:`, `line:`, quoted phrases
+- ✅ Opt-in semantic search for the workspace and MCP, with PostgreSQL and OpenAI embeddings
 - ⬜ Quick switcher (Cmd+O): fuzzy note-title jump; creates note if no match
 - ⬜ Command palette (Cmd+P): every app command searchable
 - ⬜ Bookmarks (star notes/searches/graphs)
@@ -224,6 +225,12 @@ gitleaks clean → pushed to github.com/vorreix/nodum. Released as v1.0.0.
 - Never commit `.env` — only `.env.example` with placeholder values + generation commands.
 
 ## 6. Progress Log
+
+- **2026-12-05 (semantic note search)** — Workspace search and MCP share hybrid
+  results when the instance allows the feature and the vault owner enables it.
+  Celery indexes passages with the owner's OpenAI credential and delays retries
+  per vault. Migration 0024 adds the index and opt-in fields together. Keyword search remains available when semantic search is disabled
+  or unavailable.
 
 - **2026-10-05: Agentation works at phone widths** (`bug/1.agentation-mobile_maqbool_051020260040`).
   - The dev toolbar had been hidden below 768px because its default corner

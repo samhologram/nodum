@@ -264,6 +264,7 @@ class CommonSettings(BaseSettings):
     # hash (default, offline) | openai (needs OPENAI_API_KEY; same 384-dim column)
     EMBEDDINGS_PROVIDER: str = "hash"
     OPENAI_API_KEY: str = ""
+    OPENAI_SEMANTIC_SEARCH: bool = False
 
     # ── Development mode ──────────────────────────────────────────────────────
     UNDER_DEVELOPMENT: bool = False

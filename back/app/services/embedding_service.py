@@ -44,24 +44,34 @@ def _hash_embed(text: str) -> list[float]:
     return vector
 
 
+OPENAI_EMBEDDINGS_ENDPOINT = "https://api.openai.com/v1"
+
+
+async def openai_embeddings(client: httpx.AsyncClient, api_key: str, inputs: list[str]) -> list[list[float]]:
+    response = await client.post(
+        f"{OPENAI_EMBEDDINGS_ENDPOINT}/embeddings",
+        headers={"Authorization": f"Bearer {api_key}"},
+        json={"model": "text-embedding-3-small", "input": inputs, "dimensions": EMBEDDING_DIM},
+    )
+    response.raise_for_status()
+    data = sorted(response.json()["data"], key=lambda row: row["index"])
+    vectors = [row["embedding"] for row in data]
+    if [row["index"] for row in data] != list(range(len(inputs))) or any(
+        len(vector) != EMBEDDING_DIM or not any(vector) or not all(math.isfinite(value) for value in vector)
+        for vector in vectors
+    ):
+        raise ValueError("Invalid OpenAI embedding response")
+    return vectors
+
+
 async def _openai_embed(text: str) -> list[float] | None:
-    settings = get_settings()
-    api_key = getattr(settings, "OPENAI_API_KEY", "") or ""
+    api_key = get_settings().OPENAI_API_KEY
     if not api_key:
         return None
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.post(
-                "https://api.openai.com/v1/embeddings",
-                headers={"Authorization": f"Bearer {api_key}"},
-                json={
-                    "model": "text-embedding-3-small",
-                    "input": text[:8000],
-                    "dimensions": EMBEDDING_DIM,
-                },
-            )
-            resp.raise_for_status()
-            return resp.json()["data"][0]["embedding"]
+            (vector,) = await openai_embeddings(client, api_key, [text[:8000]])
+            return vector
     except Exception:
         logger.warning("openai_embedding_failed_falling_back_to_hash")
         return None

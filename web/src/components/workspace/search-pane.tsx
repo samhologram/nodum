@@ -1,12 +1,12 @@
 "use client";
 
-/** Search pane — full-text search with highlighted snippets. */
+/** Search pane with keyword and optional semantic results. */
 
 import { useQuery } from "@tanstack/react-query";
 import { SlidersHorizontal, Search } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { searchApi } from "@/lib/api/endpoints";
+import { searchApi, vaultApi } from "@/lib/api/endpoints";
 import { useWorkspaceStore } from "@/lib/stores/workspace-store";
 
 export function SearchPane({
@@ -16,6 +16,9 @@ export function SearchPane({
   vaultId: string;
   onOpenNote: (noteId: string, title: string) => void;
 }) {
+  const { data: vaults } = useQuery({ queryKey: ["vaults"], queryFn: vaultApi.list });
+  const vault = vaults?.find((entry) => entry.id === vaultId);
+  const semantic = Boolean(vault?.semantic_search_available && vault.semantic_search_enabled);
   const searchSeed = useWorkspaceStore((s) => s.searchSeed);
   const [query, setQuery] = useState(searchSeed ?? "");
   const [debounced, setDebounced] = useState(searchSeed ?? "");
@@ -35,9 +38,9 @@ export function SearchPane({
   const [dateTo, setDateTo] = useState("");
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebounced(query), 200);
+    const timer = setTimeout(() => setDebounced(query), semantic ? 500 : 200);
     return () => clearTimeout(timer);
-  }, [query]);
+  }, [query, semantic]);
 
   const trimmed = debounced.trim();
 
@@ -49,8 +52,8 @@ export function SearchPane({
   effectiveQuery = effectiveQuery.trim();
 
   const { data, isFetching } = useQuery({
-    queryKey: ["search", vaultId, effectiveQuery, sort],
-    queryFn: () => searchApi.search(vaultId, effectiveQuery, sort),
+    queryKey: ["search", vaultId, effectiveQuery, sort, semantic],
+    queryFn: ({ signal }) => searchApi.search(vaultId, effectiveQuery, { sort, signal }),
     enabled: effectiveQuery.length > 0,
     gcTime: 30_000,
   });
@@ -63,7 +66,10 @@ export function SearchPane({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search… (path: file: tag:)"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) setDebounced(query);
+            }}
+            placeholder={semantic ? "Search by meaning or keyword…" : "Search… (path: file: tag:)"}
             aria-label="Search notes"
             className="h-7 w-full bg-transparent text-[13px] text-ob-text outline-none placeholder:text-ob-faint"
           />

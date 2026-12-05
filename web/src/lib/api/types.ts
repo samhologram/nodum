@@ -38,6 +38,8 @@ export interface Vault {
   id: string;
   name: string;
   settings: Record<string, unknown>;
+  semantic_search_enabled: boolean;
+  semantic_search_available: boolean;
   created_at: string;
   updated_at: string;
 }

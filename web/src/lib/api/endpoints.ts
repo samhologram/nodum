@@ -76,7 +76,10 @@ export const vaultApi = {
   createDemo: () =>
     apiJson<{ vault: Vault; open_note_id: string | null; imported: number }>("/vaults/demo", "POST"),
   create: (name: string) => apiJson<Vault>("/vaults", "POST", { name }),
-  update: (vaultId: string, body: { name?: string; settings?: Record<string, unknown> }) =>
+  update: (
+    vaultId: string,
+    body: { name?: string; settings?: Record<string, unknown>; semantic_search_enabled?: boolean },
+  ) =>
     apiJson<Vault>(`/vaults/${vaultId}`, "PATCH", body),
   remove: (vaultId: string) => apiJson<{ message: string }>(`/vaults/${vaultId}`, "DELETE"),
   tree: (vaultId: string) => api<VaultTree>(`/vaults/${vaultId}/tree`),
@@ -155,9 +158,16 @@ export const linkApi = {
 // ── Search & tags ────────────────────────────────────────────────────────────
 
 export const searchApi = {
-  search: (vaultId: string, q: string, sort = "relevance", limit = 20, offset = 0) =>
+  search: (
+    vaultId: string,
+    q: string,
+    { sort = "relevance", limit = 20, offset = 0, signal }: {
+      sort?: string; limit?: number; offset?: number; signal?: AbortSignal;
+    } = {},
+  ) =>
     api<{ query: string; results: SearchResult[]; total: number }>(
       `/vaults/${vaultId}/search?q=${encodeURIComponent(q)}&sort=${sort}&limit=${limit}&offset=${offset}`,
+      { signal },
     ),
   quickSwitch: (vaultId: string, q: string, limit = 10) =>
     api<QuickSwitchResult[]>(`/vaults/${vaultId}/quick-switch?q=${encodeURIComponent(q)}&limit=${limit}`),
